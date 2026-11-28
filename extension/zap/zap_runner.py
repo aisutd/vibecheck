@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+import os
 
 from zap_convert import zap_to_findings
 from explain import add_fixes
