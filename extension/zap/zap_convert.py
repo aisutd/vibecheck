@@ -15,12 +15,24 @@ def zap_to_findings(raw):
     for site in raw.get("site", []):
         for alert in site.get("alerts", []):
             instances = alert.get("instances", [])
-            first = instances[0] if instances else {}
+            affected_urls = sorted({
+                instance["uri"] for instance in instances if instance.get("uri")
+            })
+            first = min(
+                instances,
+                key=lambda instance: (
+                    not instance.get("uri"),
+                    instance.get("uri") or "",
+                    instance.get("evidence") or "",
+                ),
+                default={},
+            )
             solution = clean(alert.get("solution"))
             cwe = alert.get("cweid", "")
             findings.append({
                 "rule_id": alert.get("alertRef", alert.get("pluginid", "")),
                 "file": first.get("uri", site.get("@name", "")),
+                "affected_urls": affected_urls,
                 "start_line": 0,
                 "end_line": 0,
                 "severity": SEVERITY.get(int(alert.get("riskcode", 0)), "INFO"),

@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -13,7 +14,10 @@ from explain import add_fixes
 NETWORK = "vc-net-run"
 APP = "vc-target"
 IMAGE = "vc-target-image"
-ZAP_IMAGE = "ghcr.io/zaproxy/zaproxy:stable"
+USE_PREBUILT_ZAP = os.getenv("VIBECHECK_USE_PREBUILT_ZAP") == "1"
+ZAP_IMAGE = (
+    "vibecheck-zap:dev" if USE_PREBUILT_ZAP else "ghcr.io/zaproxy/zaproxy:stable"
+)
 TOTAL_TIMEOUT = 600  # seconds for the whole scan
 
 _deadline = None
@@ -105,12 +109,22 @@ def run_zap(project: Path, port=None):
                    "--memory", "2g", "--cpus", "2",
                    "-v", f"{workdir}:/zap/wrk/:rw", ZAP_IMAGE,
                    "zap-baseline.py", "-t", f"http://{APP}:{port}",
-                   "-J", "zap.json", "-I", timeout=TOTAL_TIMEOUT)
+                   "-J", "zap.json", "-I",
+                   *(["-z", "-silent"] if USE_PREBUILT_ZAP else []),
+                   timeout=TOTAL_TIMEOUT)
         if r.returncode not in (0, 1, 2):
-            raise ZapError(f"ZAP failed (exit code {r.returncode}):\n" + r.stdout[-300:])
+            raise ZapError(
+                f"ZAP failed (exit code {r.returncode}).\n"
+                f"stderr:\n{r.stderr[-2000:]}\n"
+                f"stdout:\n{r.stdout[-1000:]}"
+            )
         report = workdir / "zap.json"
         if not report.exists():
-            raise ZapError("ZAP made no report:\n" + r.stdout[-300:])
+            raise ZapError(
+                f"ZAP made no report (exit code {r.returncode}).\n"
+                f"stderr:\n{r.stderr[-2000:]}\n"
+                f"stdout:\n{r.stdout[-1000:]}"
+            )
         raw = json.loads(report.read_text(encoding="utf-8"))
         return add_fixes(zap_to_findings(raw))
     finally:
