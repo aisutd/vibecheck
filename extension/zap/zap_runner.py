@@ -8,6 +8,7 @@ import urllib.request
 from pathlib import Path
 
 from zap_convert import zap_to_findings
+from explain import add_fixes
 
 NETWORK = "vc-net-run"
 APP = "vc-target"
@@ -51,6 +52,8 @@ def run_zap(project: Path, workdir: Path, port=None):
     if not port:
         raise ZapError("Could not find the app's port. Pass it with --port.")
     try:
+        docker("rm", "-f", APP)  # clear any leftover container from an earlier run
+        docker("network", "rm", NETWORK)  # and any leftover network
         docker("network", "create", NETWORK)
         b = docker("build", "-t", IMAGE, str(project))
         if b.returncode != 0:
@@ -69,9 +72,9 @@ def run_zap(project: Path, workdir: Path, port=None):
         report = workdir / "zap.json"
         if not report.exists():
             raise ZapError("ZAP made no report:\n" + r.stdout[-300:])
-        findings = zap_to_findings(json.loads(report.read_text(encoding="utf-8")))
+        findings = add_fixes(zap_to_findings(json.loads(report.read_text(encoding="utf-8"))))
         report.unlink()  # remove the temporary ZAP report
-        (workdir / "zap.yaml").unlink(missing_ok=True) # and Zap's plan file
+        (workdir / "zap.yaml").unlink(missing_ok=True)  # and ZAP's plan file
         return findings
     finally:
         docker("rm", "-f", APP)

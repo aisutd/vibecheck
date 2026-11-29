@@ -43,9 +43,10 @@ export async function writeScanFindings(projectRoot: string): Promise<void> {
 		}
 	}
 
-	for (const finding of await readFindings(path.join(projectRoot, 'zap_findings.json'))) {
+		for (const finding of await readFindings(path.join(projectRoot, 'zap_findings.json'))) {
 		if (isObject(finding)) {
-			add(finding.file, finding.start_line, firstSentence(String(finding.message ?? '')));
+			const fix = typeof finding.fix === 'string' && finding.fix ? ` Fix: ${finding.fix}` : '';
+			add(finding.file, finding.start_line, firstSentence(String(finding.message ?? '')) + fix);
 		}
 	}
 
