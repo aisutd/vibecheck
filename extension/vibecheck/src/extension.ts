@@ -38,7 +38,7 @@ export function activate(context: vscode.ExtensionContext) {
 				vscode.window.showWarningMessage('Open a file first.');
 				return;
 			}
-			await fixFile(editor.document.uri, context.extensionPath);
+			await provider.fix(editor.document.uri);
 		})
 	);
 }
@@ -85,12 +85,25 @@ async function fixFile(uri: vscode.Uri, extensionPath: string): Promise<void> {
 						}
 					},
 					async (error, stdout, stderr) => {
-						if (error) {
-							vscode.window.showErrorMessage(`VibeCheck failed: ${stderr || error.message}`);
-						} else {
-							await showFix(uri, stdout);
+						try {
+							if (error) {
+								vscode.window.showErrorMessage(
+									`VibeCheck failed: ${stderr || error.message}`
+								);
+							} else {
+								await showFix(uri, stdout);
+							}
+						} catch (error) {
+							const message = error instanceof Error
+								? error.message
+								: String(error);
+
+							vscode.window.showErrorMessage(
+								`Could not display the fix: ${message}`
+							);
+						} finally {
+							resolve();
 						}
-						resolve();
 					}
 				);
 			})
@@ -107,6 +120,9 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 
 	// True while a scan is running, so a second click can't start an overlapping scan.
 	private scanning = false;
+
+	// Used to trigger animation when fixing set to true
+	private fixing = false;
 
 	// Constructor for the VibeCheckSidebar class that takes an extensionUri parameter and assigns it to a private member variable
 	constructor(private readonly extensionUri: vscode.Uri) {}
@@ -137,6 +153,10 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 					type: 'scanState',
 					scanning: this.scanning
 				});
+				webviewView.webview.postMessage({
+					type: 'fixState',
+					fixing: this.fixing
+				});
 				if (this.latestSummary) {
 					webviewView.webview.postMessage({
 						type: 'scanResults',
@@ -157,6 +177,21 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 			)
 		);
 		
+		// Resting image when scan is not running.
+		const restingUri = webviewView.webview.asWebviewUri(
+			vscode.Uri.joinPath(this.extensionUri, 'media', 'resting.png')
+		);
+
+		// Dig animation when scan is running.
+		const digUri = webviewView.webview.asWebviewUri(
+			vscode.Uri.joinPath(this.extensionUri, 'media', 'scan.png')
+		);
+
+		// Fix animation when clicking fix button
+		const fixUri = webviewView.webview.asWebviewUri(
+			vscode.Uri.joinPath(this.extensionUri, 'media', 'fix.png')
+		);
+
 		// HTML content for the webview.
 		webviewView.webview.html = `
 			<!DOCTYPE html>
@@ -636,6 +671,25 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 						.fix-button:hover {
 							text-decoration: underline;
 						}
+						.resting-scene {
+							width: 100%;
+							max-width: 320px;
+							aspect-ratio: 320 / 144;
+							margin: 16px auto 0;
+							background-image: url('${restingUri}');
+							background-size: 500% 100%;
+							background-repeat: no-repeat;
+							image-rendering: pixelated;
+							animation: resting-frames 0.5s step-end infinite;
+						}
+						@keyframes resting-frames {
+							0%   { background-position: 0% 0; }
+							20%  { background-position: 25% 0; }
+							40%  { background-position: 50% 0; }
+							60%  { background-position: 75% 0; }
+							80%  { background-position: 100% 0; }
+							100% { background-position: 100% 0; }
+						}
 					</style>
 				</head>
 
@@ -650,6 +704,8 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 					<div class = "actions">
 						<button id = "scan-button">Run scan</button>
 					</div>
+
+					<div id="mascot-scene" class="resting-scene" aria-hidden="true"></div>
 
 					<!-- Show scanning progress beneath the Run scan button. -->
 					<div id="scan-loading" hidden>
@@ -692,6 +748,119 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 					<script>
 						const vscode = acquireVsCodeApi();
 						const scanButton = document.getElementById('scan-button');
+
+						// For animating the mascot when scanning is in progress.
+						const mascotScene = document.getElementById('mascot-scene');
+
+						const animations = {
+							scan: {
+								image: new Image(),
+								frames: 111,
+								loopStart: 40,
+								loopEnd: 74
+							},
+							fix: {
+								image: new Image(),
+								frames: 72,
+								loopStart: 28,
+								loopEnd: 36
+							}
+						};
+
+						let animationTimer;
+						let activeAnimation = null;
+						let currentFrame = 1;
+
+						let scanIsRunning = false;
+						let fixIsRunning = false;
+
+						function applyBusyState() {
+							const busy = scanIsRunning || fixIsRunning;
+
+							scanButton.disabled = busy;
+							scanButton.textContent = scanIsRunning
+								? 'Scanning…'
+								: 'Run scan';
+
+							document.querySelectorAll('.fix-button').forEach(button => {
+								button.disabled = busy;
+							});
+						}
+
+						function restoreSleeping() {
+							clearInterval(animationTimer);
+							animationTimer = undefined;
+							activeAnimation = null;
+
+							mascotScene.style.removeProperty('animation');
+							mascotScene.style.removeProperty('background-image');
+							mascotScene.style.removeProperty('background-size');
+							mascotScene.style.removeProperty('background-position');
+						}
+
+						function showAnimationFrame() {
+							const animation = animations[activeAnimation];
+							const position =
+								(currentFrame - 1) * 100 / (animation.frames - 1);
+
+							mascotScene.style.backgroundPosition = '0% ' + position + '%';
+						}
+
+						function startAnimation(name) {
+							const animation = animations[name];
+
+							if (!animation.image.naturalWidth) {
+								return;
+							}
+
+							if (activeAnimation === name && currentFrame <= animation.loopEnd) {
+								return;
+							}
+
+							clearInterval(animationTimer);
+							activeAnimation = name;
+							currentFrame = 1;
+
+							mascotScene.style.animation = 'none';
+							mascotScene.style.backgroundImage =
+								'url("' + animation.image.src + '")';
+							mascotScene.style.backgroundSize =
+								'100% ' + (animation.frames * 100) + '%';
+
+							showAnimationFrame();
+
+							animationTimer = setInterval(() => {
+								const running = activeAnimation === 'scan'
+									? scanIsRunning
+									: fixIsRunning;
+
+								if (currentFrame === animation.loopEnd && running) {
+									currentFrame = animation.loopStart;
+								} else if (currentFrame < animation.frames) {
+									currentFrame += 1;
+								} else {
+									restoreSleeping();
+									return;
+								}
+
+								showAnimationFrame();
+							}, 100);
+						}
+
+						animations.scan.image.addEventListener('load', () => {
+							if (scanIsRunning) {
+								startAnimation('scan');
+							}
+						});
+
+						animations.fix.image.addEventListener('load', () => {
+							if (fixIsRunning) {
+								startAnimation('fix');
+							}
+						});
+
+						animations.scan.image.src = '${digUri}';
+						animations.fix.image.src = '${fixUri}';
 
 						// Predefined colors for different issue types in the findings summary.
 						// Badge amber/yellow from the design plus the original project palette and the squirrel's browns.
@@ -787,17 +956,32 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 						window.addEventListener('message', event => {
 							const message = event.data;
 
+							if (message.type === 'fixState') {
+								fixIsRunning = Boolean(message.fixing);
+
+								if (fixIsRunning) {
+									startAnimation('fix');
+								}
+
+								applyBusyState();
+								return;
+							}
+
 							// Showing scan loading bar and disable the buttons while scanning.
 							if (message.type === 'scanState') {
-								const isScanning = message.scanning;
-								document.getElementById('scan-loading').hidden = !isScanning;
-								scanButton.disabled = isScanning;
-								scanButton.textContent = isScanning ? 'Scanning…' : 'Run scan';
-								if (isScanning) {
+								scanIsRunning = Boolean(message.scanning);
+
+								if (scanIsRunning) {
+									startAnimation('scan');
 									startElapsed();
 								} else {
 									clearInterval(elapsedTimer);
 								}
+
+								document.getElementById('scan-loading').hidden =
+									!scanIsRunning;
+
+								applyBusyState();
 								return;
 							}
 
@@ -953,7 +1137,7 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 								fileItem.append(fileTitle, fileName, reveal);
 								filesList.appendChild(fileItem);
 							}
-
+							applyBusyState();
 						});
 
 						// Tell the extension the webview is ready so it can resend saved results.
@@ -985,6 +1169,12 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 		// To prevent second scan from starting while one is already running.
 		if (this.scanning) {
 			vscode.window.showWarningMessage('A scan is already running.');
+			return;
+		}
+		if (this.fixing) {
+			vscode.window.showWarningMessage(
+				'Wait for the fix to finish before scanning.'
+			);
 			return;
 		}
 		this.setScanning(true);
@@ -1169,6 +1359,54 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 	}
 
 	// Fixes a file chosen from the sidebar's files list.
+	public async fix(uri: vscode.Uri): Promise<void> {
+		if (this.scanning) {
+			vscode.window.showWarningMessage(
+				'Wait for the scan to finish before fixing.'
+			);
+			return;
+		}
+
+		if (this.fixing) {
+			vscode.window.showWarningMessage(
+				'A fix is already running.'
+			);
+			return;
+		}
+
+		if (uri.scheme !== 'file') {
+			vscode.window.showWarningMessage(
+				'Open a saved local file first.'
+			);
+			return;
+		}
+
+		this.fixing = true;
+		this.view?.webview.postMessage({
+			type: 'fixState',
+			fixing: true
+		});
+
+		try {
+			await fixFile(uri, this.extensionUri.fsPath);
+		} catch (error) {
+			const message = error instanceof Error
+				? error.message
+				: String(error);
+
+			vscode.window.showErrorMessage(
+				`Could not fix ${path.basename(uri.fsPath)}: ${message}`
+			);
+		} finally {
+			this.fixing = false;
+			this.view?.webview.postMessage({
+				type: 'fixState',
+				fixing: false
+			});
+		}
+	}
+
+	// Fixes a file chosen from the sidebar's files list.
 	private async fixFromSidebar(relativePath: string): Promise<void> {
 		const folders = vscode.workspace.workspaceFolders;
 		if (!folders || folders.length === 0) {
@@ -1186,13 +1424,9 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 			vscode.window.showErrorMessage('VibeCheck will only fix files inside the open project.');
 			return;
 		}
-
-		try {
-			await fixFile(vscode.Uri.file(fullPath), this.extensionUri.fsPath);
-		} catch (error) {
-			const message = error instanceof Error ? error.message : String(error);
-			vscode.window.showErrorMessage(`Could not fix ${relativePath}: ${message}`);
-		}
+		
+		// Used for triggering fix animation
+		await this.fix(vscode.Uri.file(fullPath));
 	}
 }
 
