@@ -52,6 +52,16 @@
         }
       ]
     },
+    "configuration": {
+      "title": "VibeCheck",
+      "properties": {
+        "vibecheck.promptScanOnPush": {
+          "type": "boolean",
+          "default": true,
+          "description": "After you push commits, ask whether to run a VibeCheck security scan."
+        }
+      }
+    },
     "viewsContainers": {
       "activitybar": [
         {

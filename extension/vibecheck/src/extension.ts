@@ -12,6 +12,7 @@ import { writeScanFindings } from './scanFindings';
 import {rmSync} from 'node:fs';
 
 import { findPython } from './python';
+import { watchPushes } from './pushWatcher';
 
 // VS Code calls this method when the VibeCheck extension is activated
 export function activate(context: vscode.ExtensionContext) {
@@ -28,6 +29,12 @@ export function activate(context: vscode.ExtensionContext) {
 	context.subscriptions.push(
 		vscode.commands.registerCommand('vibecheck.scan', () => provider.scan())
 	);
+
+	// After the user pushes, ask whether to run a scan.
+	void watchPushes(context, {
+		scan: () => provider.scan(),
+		isScanning: () => provider.isScanning,
+	});
 
 	// Registering the fix diff provider
 	registerFixDiff(context);
@@ -107,6 +114,11 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 
 	// True while a scan is running, so a second click can't start an overlapping scan.
 	private scanning = false;
+
+	// Read-only view of the flag above, for the push watcher.
+	public get isScanning(): boolean {
+		return this.scanning;
+	}
 
 	// Constructor for the VibeCheckSidebar class that takes an extensionUri parameter and assigns it to a private member variable
 	constructor(private readonly extensionUri: vscode.Uri) {}
