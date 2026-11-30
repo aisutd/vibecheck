@@ -15,7 +15,11 @@ interface FindingLine {
 }
 
 
-export async function writeScanFindings(reportFolder: string, projectRoot: string): Promise<void> {
+export async function writeScanFindings(
+	reportFolder: string,
+	projectRoot: string,
+	normalReportFolder = reportFolder,
+): Promise<void> {
 	const byFile = new Map<string, FindingLine[]>();
 
 	const add = (file: unknown, line: unknown, text: string) => {
@@ -29,14 +33,14 @@ export async function writeScanFindings(reportFolder: string, projectRoot: strin
 		byFile.set(relativePath, list);
 	};
 
-	for (const finding of await readFindings(path.join(reportFolder, 'findings.json'))) {
+	for (const finding of await readFindings(path.join(normalReportFolder, 'findings.json'))) {
 		if (isObject(finding)) {
 			add(finding.file, finding.start_line, firstSentence(String(finding.message ?? '')));
 		}
 	}
 
 	
-	for (const finding of await readFindings(path.join(reportFolder, 'trufflehog_report.json'))) {
+	for (const finding of await readFindings(path.join(normalReportFolder, 'trufflehog_report.json'))) {
 		if (isObject(finding)) {
 			add(finding.file, finding.line, `Possible ${finding.detector} secret found in the code.`);
 		}
