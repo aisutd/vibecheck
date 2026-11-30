@@ -168,266 +168,511 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 
 					<!-- Adding CSS styles for the webview -->
 					<style>
+						/*
+						 * Theme tokens. Backgrounds, text and lines come from the VS Code theme (no tint);
+						 * the accents (sage, red, issue colors) follow the design mockup.
+						 * High-contrast themes fall back entirely to VS Code's own colors.
+						 */
 						body {
-							padding: 16px;
-							font-family: var(--vscode-font-family);
-							font-size: var(--vscode-font-size);
-							color: var(--vscode-foreground);
-							background: var(--vscode-sideBar-background);
+							--vc-bg: var(--vscode-sideBar-background);
+							--vc-band: color-mix(in srgb, var(--vc-bg) 72%, #000);
+							--vc-panel: color-mix(in srgb, var(--vc-bg) 94%, var(--vscode-foreground));
+							--vc-border: color-mix(in srgb, var(--vscode-foreground) 18%, transparent);
+							--vc-row-line: color-mix(in srgb, var(--vscode-foreground) 9%, transparent);
+							--vc-title: var(--vscode-foreground);
+							--vc-text: var(--vscode-foreground);
+							--vc-muted: var(--vscode-descriptionForeground);
+							--vc-dim: color-mix(in srgb, var(--vscode-descriptionForeground) 75%, transparent);
+							--vc-sage: #B7CA92;
+							--vc-sage-shadow: #474E3D;
+							--vc-btn-bg: color-mix(in srgb, var(--vc-bg) 92%, var(--vscode-foreground));
+							--vc-btn-hover: color-mix(in srgb, var(--vc-bg) 86%, var(--vscode-foreground));
+							--vc-btn-text: var(--vscode-foreground);
+							--vc-btn-border: color-mix(in srgb, var(--vscode-foreground) 18%, transparent);
+							--vc-btn-shadow: color-mix(in srgb, var(--vc-bg) 60%, #000);
+							--vc-red: #E3968A;
+							--vc-red-bg: color-mix(in srgb, #E3968A 16%, var(--vc-bg));
+							--vc-block-off: color-mix(in srgb, var(--vscode-foreground) 10%, transparent);
+							--vc-file-1: color-mix(in srgb, var(--vc-bg) 91%, #B7CA92);
+							--vc-file-2: color-mix(in srgb, var(--vc-bg) 91%, #CB9C69);
+							--vc-file-3: color-mix(in srgb, var(--vc-bg) 91%, #8C929A);
+							--vc-file-4: color-mix(in srgb, var(--vc-bg) 91%, #EBD3A6);
+							--vc-cat-1: #DCB174;
+							--vc-cat-2: #809FE3;
+							--vc-cat-3: #D3CB8F;
+							--vc-cat-4: #B19ADD;
+							--vc-cat-5: #CB9C69;
+							--vc-cat-6: #78B7C5;
+							--vc-cat-7: #EBD3A6;
+							--vc-cat-8: #CF91B3;
+							--vc-cat-9: #B68458;
+							--vc-cat-10: #AEC6CF;
+							--vc-sans: var(--vscode-font-family), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+							--vc-mono: var(--vscode-editor-font-family), ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+						}
+						body.vscode-light {
+							--vc-band: color-mix(in srgb, var(--vc-bg) 95%, #000);
+							--vc-btn-shadow: color-mix(in srgb, var(--vc-bg) 85%, #000);
+							--vc-sage: #5C7636;
+							--vc-sage-shadow: #D5DEC0;
+							--vc-red: #A64B3D;
+							--vc-red-bg: color-mix(in srgb, #A64B3D 12%, var(--vc-bg));
+							--vc-file-1: color-mix(in srgb, var(--vc-bg) 86%, #B7CA92);
+							--vc-file-2: color-mix(in srgb, var(--vc-bg) 86%, #CB9C69);
+							--vc-file-3: color-mix(in srgb, var(--vc-bg) 86%, #8C929A);
+							--vc-file-4: color-mix(in srgb, var(--vc-bg) 86%, #EBD3A6);
+							--vc-cat-1: #A87A2E;
+							--vc-cat-2: #4E6FB8;
+							--vc-cat-3: #8E7F2E;
+							--vc-cat-4: #7C62B0;
+							--vc-cat-5: #9E6E3E;
+							--vc-cat-6: #3F8798;
+							--vc-cat-7: #8E7440;
+							--vc-cat-8: #A65D86;
+							--vc-cat-9: #8A5A32;
+							--vc-cat-10: #5F7F8C;
+						}
+						body.vscode-high-contrast,
+						body.vscode-high-contrast-light {
+							--vc-bg: var(--vscode-sideBar-background);
+							--vc-band: var(--vscode-sideBar-background);
+							--vc-panel: var(--vscode-sideBar-background);
+							--vc-border: var(--vscode-contrastBorder);
+							--vc-row-line: var(--vscode-contrastBorder);
+							--vc-title: var(--vscode-foreground);
+							--vc-text: var(--vscode-foreground);
+							--vc-muted: var(--vscode-descriptionForeground);
+							--vc-dim: var(--vscode-descriptionForeground);
+							--vc-sage: var(--vscode-textLink-foreground);
+							--vc-sage-shadow: transparent;
+							--vc-btn-bg: var(--vscode-button-background);
+							--vc-btn-hover: var(--vscode-button-hoverBackground);
+							--vc-btn-text: var(--vscode-button-foreground);
+							--vc-btn-border: var(--vscode-contrastBorder);
+							--vc-btn-shadow: transparent;
+							--vc-red: var(--vscode-errorForeground);
+							--vc-red-bg: transparent;
+							--vc-block-off: var(--vscode-contrastBorder);
+							--vc-file-1: var(--vc-bg);
+							--vc-file-2: var(--vc-bg);
+							--vc-file-3: var(--vc-bg);
+							--vc-file-4: var(--vc-bg);
+						}
+						body {
+							margin: 0;
+							padding: 0 21px 24px;
+							font-family: var(--vc-sans);
+							font-size: 13px;
+							line-height: 1.5;
+							color: var(--vc-text);
+							background: var(--vc-bg);
 						}
 						p {
-							line-height: 1.5;
+							margin: 0;
 						}
-						/* Styling for the action buttons in the webview */
+						button {
+							font-family: var(--vc-sans);
+						}
+						.visually-hidden {
+							position: absolute;
+							width: 1px;
+							height: 1px;
+							overflow: hidden;
+							clip: rect(0 0 0 0);
+							white-space: nowrap;
+						}
+
+						/* Header: pixel wordmark on a 52px bar with a divider */
+						.header {
+							display: flex;
+							align-items: center;
+							height: 52px;
+							margin: 0 -21px;
+							padding: 0 21px;
+							border-bottom: 1px solid var(--vc-border);
+						}
+						.pixel-text {
+							display: block;
+							shape-rendering: crispEdges;
+							fill: var(--vc-sage);
+							filter: drop-shadow(1px 1px 0 var(--vc-sage-shadow));
+						}
+						.wordmark {
+							height: 12px;
+							width: auto;
+						}
+
+						/* Intro: centered muted copy */
+						.intro {
+							margin: 28px auto 0;
+							max-width: 260px;
+							text-align: center;
+							font-size: 13px;
+							line-height: 1.55;
+							color: var(--vc-muted);
+						}
+
+						/* Button: dark, outlined, centered (as "Cancel scan" / "Scan workspace") */
 						.actions {
 							display: flex;
-							flex-direction: column;
-							align-items: center;
-							gap: 10px;
-							margin-top: 16px;
+							justify-content: center;
+							margin-top: 22px;
 						}
 						.actions button {
-							box-sizing: border-box;
-							width:100%;
-							max-width: 320px;
-							height: 25px;
-							padding: 0 12px;
-							border: 1px solid transparent;
-							border-radius: 6px;
-							font: inherit;
+							height: 33px;
+							padding: 0 18px;
+							border: 1px solid var(--vc-btn-border);
+							border-radius: 2px;
+							background: var(--vc-btn-bg);
+							box-shadow: 0 2px 0 var(--vc-btn-shadow);
+							color: var(--vc-btn-text);
+							font-size: 14px;
+							font-weight: 600;
 							cursor: pointer;
-							background: #32B985;
-							color: #10251C;
 						}
 						.actions button:hover {
-                			background: #40C995;
-          	  			}
-            			.actions button:focus-visible {
-                			outline: 2px solid var(--vscode-focusBorder);
-                			outline-offset: 2px;
-            			}
-            			.actions button[hidden] {
-                			display: none;
-            			}
-						.actions button:disabled {
-							opacity: 0.5;
-							cursor: not-allowed;
+							background: var(--vc-btn-hover);
 						}
-						/* Styling for the findings list and its elements */
-						.findings-header {
-							display: flex;
-							justify-content: space-between;
-							padding: 0;
-							margin-bottom: 10px;
-							font-size: 12px;
-							color: var(--vscode-descriptionForeground);
-						}
-						#findings-list {
-							padding: 0;
-							margin: 0;
-						}
-						#findings-list li {
-							list-style: none;
-							position: relative;
-							isolation: isolate;
-							box-sizing: border-box;
-							min-height: 44px;
-							padding: 12px 10px;
-							margin: 0 0 8px;
-						}
-						.finding-label {
-							display: flex;
-							align-items: center;
-							justify-content: space-between;
-							gap: 14px;
-							font-size: 14px;
-							line-height: 1.45;
-						}
-						.finding-name {
-							min-width: 0;
-							overflow-wrap: anywhere;
-						}
-						.finding-count {
-							flex-shrink: 0;
-							font-weight: 600;
-							font-variant-numeric: tabular-nums;
-						}
-						.finding-bar {
-							position: absolute;
-							top: 0;
-							bottom: 0;
-							left: 0;
-							z-index: -1;
-							border-radius: 3px;
-							background: #D97879;
-							opacity: 0.17;
-						}
-						#findings-total {
-							display: flex;
-							align-items: baseline;
-							flex-wrap: wrap;
-							gap: 8px;
-							margin: 16px 0 20px;
-						}
-						.findings-number {
-							font-size: 25px;
-							font-weight: 600;
-							line-height: 1;
-							font-variant-numeric: tabular-nums;
-						}
-						#scan-results {
-							margin-top: 28px;
-						}
-						#scan-results .actions {
-							margin-top: 28px;
-						}
-						/* Styling for the summary horizontal bar chart and its elements */
-						.distribution-caption {
-							font-size: 12px;
-							color: var(--vscode-descriptionForeground);
-							margin: 0 0 6px;
-						}
-						/* Hides the findings strip and header when there are no findings to display */
-						#findings-strip[hidden] {
-							display: none;
-						}
-						.findings-header[hidden] {
-							display: none;
-						}
-						#findings-strip {
-							display: flex;
-							height: 14px;
-							border-radius: 4px;
-							overflow: hidden;
-							margin-bottom: 20px;
-						}
-						.finding-swatch {
-							width: 8px;
-							height: 8px;
-							border-radius: 2px;
-							flex-shrink: 0;
-						}
-						.finding-name {
-							flex: 1;
-							min-width: 0;
-							overflow-wrap: anywhere;
-						}
-					    /* For the files list with a Fix button */
-						#files-section {
-							margin-top: 24px;
-						}
-						#files-section[hidden] {
-							display: none;
-						}
-						#files-list {
-							padding: 0;
-							margin: 0;
-						}
-						#files-list li {
-							list-style: none;
-							display: flex;
-							align-items: center;
-							gap: 10px;
-							box-sizing: border-box;
-							min-height: 40px;
-							padding: 8px 10px;
-							margin: 0 0 8px;
-							border-radius: 3px;
-							background: var(--vscode-editorWidget-background);
-						}
-						.file-name {
-							flex: 1;
-							min-width: 0;
-							overflow-wrap: anywhere;
-							font-size: 14px;
-						}
-						.file-count {
-							flex-shrink: 0;
-							font-size: 12px;
-							color: var(--vscode-descriptionForeground);
-							font-variant-numeric: tabular-nums;
-						}
-						.fix-button {
-							flex-shrink: 0;
-							height: 22px;
-							padding: 0 12px;
-							border: 1px solid transparent;
-							border-radius: 6px;
-							font: inherit;
-							font-size: 12px;
-							cursor: pointer;
-							background: #32B985;
-							color: #10251C;
-						}
-						.fix-button:hover {
-							background: #40C995;
-						}
+						.actions button:focus-visible,
 						.fix-button:focus-visible {
 							outline: 2px solid var(--vscode-focusBorder);
 							outline-offset: 2px;
 						}
-						/* Styling for the scan progress bar and its elements */
+						.actions button[hidden] {
+							display: none;
+						}
+						.actions button:disabled {
+							opacity: 0.55;
+							cursor: not-allowed;
+						}
+
+						/* Scan progress: label row, block meter, mono footnote row */
 						#scan-loading {
-							width: 100%;
-							max-width: 320px;
-							margin: 24px auto 0;
+							margin-top: 26px;
+						}
+						#scan-loading[hidden] {
+							display: none;
 						}
 						#scan-status {
-							margin: 0 0 10px;
-							font-size: 12px;
+							font-size: 13px;
+							color: var(--vc-muted);
+						}
+						.meter {
+							display: grid;
+							grid-template-columns: repeat(22, 1fr);
+							gap: 3px;
+							height: 7px;
 						}
 						.scan-track {
-							height: 8px;
-							background: rgba(50, 185, 133, 0.15);
-							border-radius: 4px;
-							overflow: hidden;
+							position: relative;
+							margin-top: 10px;
+							container-type: inline-size;
+							--vc-block: calc((100cqw - 63px) / 22);
+							background: repeating-linear-gradient(90deg,
+								var(--vc-block-off) 0 var(--vc-block),
+								transparent var(--vc-block) calc(var(--vc-block) + 3px));
 						}
-						.scan-moving-bar {
-							width: 35%;
-							height: 100%;
-							background: #32B985;
-							border-radius: 4px;
-							animation: scan-slide 1.6s ease-in-out infinite;
+						.scan-fill {
+							position: absolute;
+							inset: 0 auto 0 0;
+							background: repeating-linear-gradient(90deg,
+								var(--vc-sage) 0 var(--vc-block),
+								transparent var(--vc-block) calc(var(--vc-block) + 3px));
+							animation: scan-fill 6.6s steps(23, jump-none) infinite;
 						}
-						@keyframes scan-slide {
-							from {transform: translateX(-100%);}
-							to {transform: translateX(286%);}
+						@keyframes scan-fill {
+							from {width: 0;}
+							to {width: 100%;}
 						}
 						@media (prefers-reduced-motion: reduce) {
-							.scan-moving-bar {animation: none; transform: translateX(93%);}
+							.scan-fill {animation: none; width: 50%;}
+						}
+						.scan-meta {
+							display: flex;
+							justify-content: space-between;
+							margin-top: 10px;
+							font-family: var(--vc-mono);
+							font-size: 11px;
+							color: var(--vc-muted);
+						}
+
+						/* Results */
+						#scan-results {
+							margin: 28px -21px 0;
+							padding: 20px 21px 0;
+							border-top: 1px solid var(--vc-border);
+						}
+						.results-title {
+							margin: 0;
+							font-size: 14px;
+							font-weight: 600;
+							color: var(--vc-text);
+						}
+						/* Summary card: big pixel number + label (as the mockup's summary cards) */
+						#findings-total {
+							display: flex;
+							align-items: center;
+							gap: 16px;
+							margin-top: 14px;
+							padding: 16px 18px;
+							border: 1px solid var(--vc-border);
+							background: var(--vc-bg);
+							font-size: 13px;
+							font-weight: 600;
+							color: var(--vc-sage);
+						}
+						.findings-number {
+							display: inline-flex;
+						}
+						.findings-number svg {
+							height: 18px;
+							width: auto;
+						}
+						.distribution-caption {
+							margin-top: 20px;
+							font-family: var(--vc-mono);
+							font-size: 11px;
+							letter-spacing: 0.08em;
+							text-transform: uppercase;
+							color: var(--vc-muted);
+						}
+						#findings-strip {
+							margin: 8px 0 24px;
+						}
+						#findings-strip[hidden],
+						.distribution-caption[hidden] {
+							display: none;
+						}
+						.strip-segment {
+							display: grid;
+							grid-template-columns: subgrid;
+						}
+						.strip-block {
+							background: currentColor;
+						}
+
+						/* Dark full-width label band (as "FINDINGS 5") */
+						.findings-header {
+							display: flex;
+							justify-content: space-between;
+							margin: 0 -21px;
+							padding: 11px 21px;
+							background: var(--vc-band);
+							font-family: var(--vc-mono);
+							font-size: 11px;
+							letter-spacing: 0.08em;
+							text-transform: uppercase;
+							color: var(--vc-muted);
+						}
+						.findings-header[hidden] {
+							display: none;
+						}
+
+						/* Finding and file rows: badge line, title, mono detail line */
+						#findings-list {
+							padding: 0;
+							margin: 0 -21px;
+						}
+						#findings-list li {
+							list-style: none;
+							padding: 16px 21px;
+							border-bottom: 1px solid var(--vc-row-line);
+						}
+						.row-meta {
+							display: flex;
+							align-items: center;
+							gap: 10px;
+						}
+						.badge {
+							padding: 2px 7px;
+							border-radius: 2px;
+							font-family: var(--vc-mono);
+							font-size: 11px;
+							font-weight: 700;
+							letter-spacing: 0.06em;
+							text-transform: uppercase;
+							background: color-mix(in srgb, currentColor 16%, var(--vc-bg));
+						}
+						.file-count {
+							color: var(--vc-red);
+							background: var(--vc-red-bg);
+						}
+						.row-code {
+							font-family: var(--vc-mono);
+							font-size: 11px;
+							color: var(--vc-dim);
+						}
+						.row-title {
+							margin-top: 8px;
+							font-size: 14px;
+							font-weight: 600;
+							color: var(--vc-text);
+							overflow-wrap: anywhere;
+						}
+						.row-detail {
+							margin-top: 4px;
+							font-family: var(--vc-mono);
+							font-size: 11px;
+							color: var(--vc-muted);
+							overflow-wrap: anywhere;
+						}
+						#files-section {
+							margin-top: 24px;
+						}
+						/*
+						 * Files: overlapping folder dividers, outlined like the mockup's boxes. Each tab carries the
+						 * file's name; hovering (or keyboard-focusing) a folder opens it to show the issue count and Fix.
+						 */
+						#files-list {
+							padding: 0;
+							margin: 36px 0 0;
+						}
+						#files-list li {
+							--vc-file: var(--vc-file-1);
+							--vc-tab-left: 0%;
+							list-style: none;
+							position: relative;
+							margin: 0;
+							padding: 10px 14px 18px;
+							border: 1px solid var(--vc-border);
+							border-radius: 2px;
+							background: var(--vc-file);
+							outline: none;
+						}
+						/* Next folder's tab overlaps the bottom of the one before it, like stacked dividers. */
+						#files-list li + li {
+							margin-top: 18px;
+						}
+						#files-list li:last-child {
+							padding-bottom: 12px;
+						}
+						#files-list li:nth-child(4n+1) { border-top-left-radius: 0; }
+						#files-list li:nth-child(4n+2) { --vc-file: var(--vc-file-2); --vc-tab-left: 16%; }
+						#files-list li:nth-child(4n+3) { --vc-file: var(--vc-file-3); --vc-tab-left: 32%; }
+						#files-list li:nth-child(4n+4) { --vc-file: var(--vc-file-4); --vc-tab-left: 48%; }
+						#files-list li:hover,
+						#files-list li:focus-within {
+							border-color: color-mix(in srgb, var(--vc-sage) 55%, var(--vc-border));
+						}
+						#files-list li:focus-visible {
+							outline: 1px solid var(--vscode-focusBorder);
+							outline-offset: 2px;
+						}
+						/* The tab: file name, outlined on three sides and sharing the folder's fill. */
+						.file-tab {
+							position: absolute;
+							bottom: 100%;
+							left: var(--vc-tab-left);
+							box-sizing: border-box;
+							max-width: calc(100% - var(--vc-tab-left) - 8px);
+							margin: 0 0 -1px -1px;
+							padding: 6px 12px 5px;
+							border: 1px solid var(--vc-border);
+							border-bottom: 0;
+							border-radius: 2px 2px 0 0;
+							background: var(--vc-file);
+							font-size: 13px;
+							font-weight: 600;
+							line-height: 1.3;
+							color: var(--vc-text);
+							white-space: nowrap;
+							overflow: hidden;
+							text-overflow: ellipsis;
+						}
+						#files-list li:hover .file-tab,
+						#files-list li:focus-within .file-tab {
+							border-color: color-mix(in srgb, var(--vc-sage) 55%, var(--vc-border));
+						}
+						.file-name.row-detail {
+							margin-top: 0;
+						}
+						/* Hidden until hover/focus: issue count and Fix, opened with a short height transition. */
+						.file-reveal {
+							display: grid;
+							grid-template-rows: 0fr;
+							transition: grid-template-rows 180ms ease;
+						}
+						.file-reveal > .row-meta {
+							min-height: 0;
+							overflow: hidden;
+							visibility: hidden;
+							transition: visibility 180ms;
+						}
+						.file-reveal > .row-meta > * {
+							margin-top: 12px;
+						}
+						#files-list li:hover .file-reveal,
+						#files-list li:focus-within .file-reveal {
+							grid-template-rows: 1fr;
+						}
+						#files-list li:hover .file-reveal > .row-meta,
+						#files-list li:focus-within .file-reveal > .row-meta {
+							visibility: visible;
+						}
+						@media (prefers-reduced-motion: reduce) {
+							.file-reveal,
+							.file-reveal > .row-meta {
+								transition: none;
+							}
+						}
+						#files-section[hidden] {
+							display: none;
+						}
+						/* Fix: sage text action (as "Fix available" / "Review fix →") */
+						.fix-button {
+							margin-left: auto;
+							padding: 0;
+							border: 0;
+							background: none;
+							font-size: 13px;
+							font-weight: 500;
+							color: var(--vc-sage);
+							cursor: pointer;
+						}
+						.fix-button::after {
+							content: "  →";
+							white-space: pre;
+						}
+						.fix-button:hover {
+							text-decoration: underline;
 						}
 					</style>
 				</head>
 
 				<body>
-					<img 
-						src="${logoUri}" 
-						alt="VibeCheck" 
-						style="width: 240px; max-width: 100%; height: auto;"
-					>
-					<p>Find security issues and vulnerabilities in your codebase, then review suggested fixes.</p>
-					
+					<!-- Header bar with the pixel wordmark. -->
+					<div class="header">
+						<svg class="pixel-text wordmark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 59 7" role="img" aria-label="VibeCheck"><rect x="0" y="0" width="1" height="5"/><rect x="1" y="5" width="1" height="1"/><rect x="2" y="6" width="1" height="1"/><rect x="3" y="5" width="1" height="1"/><rect x="4" y="0" width="1" height="5"/><rect x="7" y="0" width="1" height="1"/><rect x="7" y="6" width="1" height="1"/><rect x="8" y="0" width="1" height="7"/><rect x="9" y="0" width="1" height="1"/><rect x="9" y="6" width="1" height="1"/><rect x="12" y="0" width="1" height="7"/><rect x="13" y="0" width="1" height="1"/><rect x="13" y="3" width="1" height="1"/><rect x="13" y="6" width="1" height="1"/><rect x="14" y="0" width="1" height="1"/><rect x="14" y="3" width="1" height="1"/><rect x="14" y="6" width="1" height="1"/><rect x="15" y="0" width="1" height="1"/><rect x="15" y="3" width="1" height="1"/><rect x="15" y="6" width="1" height="1"/><rect x="16" y="1" width="1" height="2"/><rect x="16" y="4" width="1" height="2"/><rect x="19" y="0" width="1" height="7"/><rect x="20" y="0" width="1" height="1"/><rect x="20" y="3" width="1" height="1"/><rect x="20" y="6" width="1" height="1"/><rect x="21" y="0" width="1" height="1"/><rect x="21" y="3" width="1" height="1"/><rect x="21" y="6" width="1" height="1"/><rect x="22" y="0" width="1" height="1"/><rect x="22" y="3" width="1" height="1"/><rect x="22" y="6" width="1" height="1"/><rect x="23" y="0" width="1" height="1"/><rect x="23" y="6" width="1" height="1"/><rect x="26" y="1" width="1" height="5"/><rect x="27" y="0" width="1" height="1"/><rect x="27" y="6" width="1" height="1"/><rect x="28" y="0" width="1" height="1"/><rect x="28" y="6" width="1" height="1"/><rect x="29" y="0" width="1" height="1"/><rect x="29" y="6" width="1" height="1"/><rect x="30" y="0" width="1" height="1"/><rect x="30" y="6" width="1" height="1"/><rect x="33" y="0" width="1" height="7"/><rect x="34" y="3" width="1" height="1"/><rect x="35" y="3" width="1" height="1"/><rect x="36" y="3" width="1" height="1"/><rect x="37" y="0" width="1" height="7"/><rect x="40" y="0" width="1" height="7"/><rect x="41" y="0" width="1" height="1"/><rect x="41" y="3" width="1" height="1"/><rect x="41" y="6" width="1" height="1"/><rect x="42" y="0" width="1" height="1"/><rect x="42" y="3" width="1" height="1"/><rect x="42" y="6" width="1" height="1"/><rect x="43" y="0" width="1" height="1"/><rect x="43" y="3" width="1" height="1"/><rect x="43" y="6" width="1" height="1"/><rect x="44" y="0" width="1" height="1"/><rect x="44" y="6" width="1" height="1"/><rect x="47" y="1" width="1" height="5"/><rect x="48" y="0" width="1" height="1"/><rect x="48" y="6" width="1" height="1"/><rect x="49" y="0" width="1" height="1"/><rect x="49" y="6" width="1" height="1"/><rect x="50" y="0" width="1" height="1"/><rect x="50" y="6" width="1" height="1"/><rect x="51" y="0" width="1" height="1"/><rect x="51" y="6" width="1" height="1"/><rect x="54" y="0" width="1" height="7"/><rect x="55" y="3" width="1" height="1"/><rect x="56" y="2" width="1" height="1"/><rect x="56" y="4" width="1" height="1"/><rect x="57" y="1" width="1" height="1"/><rect x="57" y="5" width="1" height="1"/><rect x="58" y="0" width="1" height="1"/><rect x="58" y="6" width="1" height="1"/></svg>
+					</div>
+
+					<p class="intro">Find security issues and vulnerabilities in your codebase, then review suggested fixes.</p>
+
 					<div class = "actions">
-            			<button id = "scan-button">Run scan</button>
-        			</div>
+						<button id = "scan-button">Run scan</button>
+					</div>
 
 					<!-- Show scanning progress beneath the Run scan button. -->
 					<div id="scan-loading" hidden>
 						<p id="scan-status" role="status">Scanning your codebase…</p>
 
-						<div class="scan-track"
+						<div class="meter scan-track"
 							role="progressbar"
 							aria-label="Scanning your codebase">
-							<div class="scan-moving-bar"></div>
+							<div class="scan-fill"></div>
+						</div>
+
+						<div class="scan-meta" aria-hidden="true">
+							<span>opengrep · trufflehog</span>
+							<span id="scan-elapsed">00:00</span>
 						</div>
 					</div>
 
 					<!-- Section to display summarized horizontal bar chart and findings with their counts. Hidden by default until scan results are available. -->
 					<section id="scan-results" hidden>
-						<h2>Scan results</h2>
+						<h2 class="results-title">Scan results</h2>
 						<p id = "findings-total"></p>
 						<p class = "distribution-caption">Total findings</p>
-						<div id = "findings-strip" aria-label = "Findings by issue type"></div>
+						<div id = "findings-strip" class = "meter" aria-label = "Findings by issue type"></div>
 						<div class = "findings-header">
 							<span>Issue type</span>
 							<span>Count</span>
@@ -437,7 +682,7 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 						<!-- Files Hidden until there are files to show. -->
 						<div id="files-section" hidden>
 							<div class="findings-header">
-								<span>File</span>
+								<span>Files</span>
 							</div>
 							<ul id="files-list"></ul>
 						</div>
@@ -449,7 +694,75 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 						const scanButton = document.getElementById('scan-button');
 
 						// Predefined colors for different issue types in the findings summary.
-						const issueColors = ['#809FE3', '#D97879', '#B19ADD', '#D8AC67', '#78B7C5', '#CF91B3', '#A3D9A5', '#E0B0FF', '#FFB347', '#FF6961', '#77DD77', '#CBAACB', '#FDFD96', '#AEC6CF', '#FFDAB9'];
+						// Badge amber/yellow from the design plus the original project palette and the squirrel's browns.
+						// Each is a CSS variable so light and dark themes can use their own shade.
+						const issueColors = ['var(--vc-cat-1)', 'var(--vc-cat-2)', 'var(--vc-cat-3)', 'var(--vc-cat-4)', 'var(--vc-cat-5)', 'var(--vc-cat-6)', 'var(--vc-cat-7)', 'var(--vc-cat-8)', 'var(--vc-cat-9)', 'var(--vc-cat-10)'];
+
+						// 5x7 pixel digits used to draw the total findings number.
+						const pixelDigits = {'0':['.XXX.','X...X','X..XX','X.X.X','XX..X','X...X','.XXX.'],'1':['..X..','.XX..','..X..','..X..','..X..','..X..','.XXX.'],'2':['.XXX.','X...X','....X','...X.','..X..','.X...','XXXXX'],'3':['XXXX.','....X','....X','.XXX.','....X','....X','XXXX.'],'4':['...X.','..XX.','.X.X.','X..X.','XXXXX','...X.','...X.'],'5':['XXXXX','X....','XXXX.','....X','....X','X...X','.XXX.'],'6':['.XXX.','X....','X....','XXXX.','X...X','X...X','.XXX.'],'7':['XXXXX','....X','...X.','..X..','.X...','.X...','.X...'],'8':['.XXX.','X...X','X...X','.XXX.','X...X','X...X','.XXX.'],'9':['.XXX.','X...X','X...X','.XXXX','....X','....X','.XXX.']};
+
+						// Builds an SVG of pixel blocks for a number, using SVG elements only (no innerHTML).
+						function pixelNumber(value) {
+							const svgNS = 'http://www.w3.org/2000/svg';
+							const digits = String(value);
+							const svg = document.createElementNS(svgNS, 'svg');
+							svg.setAttribute('class', 'pixel-text');
+							svg.setAttribute('viewBox', '0 0 ' + (digits.length * 6 - 1) + ' 7');
+							svg.setAttribute('aria-hidden', 'true');
+							digits.split('').forEach((digit, index) => {
+								const rows = pixelDigits[digit] || [];
+								rows.forEach((row, y) => {
+									row.split('').forEach((cell, x) => {
+										if (cell !== 'X') {
+											return;
+										}
+										const block = document.createElementNS(svgNS, 'rect');
+										block.setAttribute('x', String(index * 6 + x));
+										block.setAttribute('y', String(y));
+										block.setAttribute('width', '1');
+										block.setAttribute('height', '1');
+										svg.appendChild(block);
+									});
+								});
+							});
+							return svg;
+						}
+
+						// Splits a 22-block meter between categories by their share of findings (largest remainder),
+						// giving every category at least one block so none disappear.
+						function blocksPerCategory(categories, total) {
+							const slots = Math.max(22, categories.length);
+							const exact = categories.map(category => category.count / total * slots);
+							const blocks = exact.map(value => Math.max(1, Math.floor(value)));
+							let left = slots - blocks.reduce((sum, value) => sum + value, 0);
+							const order = exact
+								.map((value, index) => ({ index, rest: value - Math.floor(value) }))
+								.sort((a, b) => b.rest - a.rest);
+							for (let i = 0; left > 0 && order.length > 0; i = (i + 1) % order.length, left--) {
+								blocks[order[i].index]++;
+							}
+							for (let i = blocks.length - 1; left < 0 && i >= 0; i--) {
+								while (blocks[i] > 1 && left < 0) {
+									blocks[i]--;
+									left++;
+								}
+							}
+							return { slots, blocks };
+						}
+
+						// Elapsed-time display under the progress meter (display only).
+						let elapsedTimer;
+						function startElapsed() {
+							const elapsed = document.getElementById('scan-elapsed');
+							const started = Date.now();
+							const tick = () => {
+								const seconds = Math.floor((Date.now() - started) / 1000);
+								elapsed.textContent = String(Math.floor(seconds / 60)).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0');
+							};
+							clearInterval(elapsedTimer);
+							tick();
+							elapsedTimer = setInterval(tick, 1000);
+						}
 
 						// Map to store the assigned color for each unique issue type based on its scanner and name.
 						const colorByIssue = new Map();
@@ -461,7 +774,7 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 								const color = issueColors[colorByIssue.size % issueColors.length];
 								colorByIssue.set(key, color);
 							}
-							
+
 							return colorByIssue.get(key);
 						}
 
@@ -480,6 +793,11 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 								document.getElementById('scan-loading').hidden = !isScanning;
 								scanButton.disabled = isScanning;
 								scanButton.textContent = isScanning ? 'Scanning…' : 'Run scan';
+								if (isScanning) {
+									startElapsed();
+								} else {
+									clearInterval(elapsedTimer);
+								}
 								return;
 							}
 
@@ -511,7 +829,11 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 
 							const number = document.createElement('span');
 							number.className = 'findings-number';
-							number.textContent = String(findingCount);
+							// Pixel digits for the eye, plain text for screen readers.
+							const numberText = document.createElement('span');
+							numberText.className = 'visually-hidden';
+							numberText.textContent = String(findingCount);
+							number.append(pixelNumber(findingCount), numberText);
 
 							const caption = document.createElement('span');
 							caption.textContent = findingCount === 1
@@ -520,50 +842,61 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 
 							total.replaceChildren(number, caption);
 
-							// Loop through each category of findings and create a list item with a colored bar, label, and count for each finding type.
+							// Block meter layout for the findings strip.
+							const meter = blocksPerCategory(message.summary.categories, message.summary.totalFindings);
+							strip.style.gridTemplateColumns = 'repeat(' + meter.slots + ', 1fr)';
+							let position = 0;
+
+							// Loop through each category of findings and create a row with a count badge, name, and share of findings.
 							for (const category of message.summary.categories) {
-								// Create a list item for each finding category, colored bar representing the share of findings.
 								const item = document.createElement('li');
 								const color = getIssueColor(category);
 								const percentage = category.count / message.summary.totalFindings * 100;
+								const blockCount = meter.blocks[position];
+								position++;
 
-								// Create a segment for the findings strip that represents the share of findings for this category.
+								// Create a segment of blocks in the findings strip for this category.
 								const segment = document.createElement('div');
-								segment.style.width = percentage + '%';
-								segment.style.background = color;
+								segment.className = 'strip-segment';
+								segment.style.gridColumn = 'span ' + blockCount;
+								segment.style.color = color;
 								segment.setAttribute('aria-label', category.name + ': ' + category.count + ' findings');
+								for (let i = 0; i < blockCount; i++) {
+									const block = document.createElement('span');
+									block.className = 'strip-block';
+									segment.appendChild(block);
+								}
 								strip.appendChild(segment);
 
-								// For small colored square in findings list.
-								const swatch = document.createElement('span');
-								swatch.className = 'finding-swatch';
-								swatch.style.background = color;
-								swatch.setAttribute('aria-hidden', 'true');
+								// Badge line: count in the category color, plus a short row code.
+								const meta = document.createElement('div');
+								meta.className = 'row-meta';
 
-								// Adding label, name, and count for each finding category in the findings list. Capitalizing first character for readability.
-								const label = document.createElement('div');
-								label.className = 'finding-label';
+								const count = document.createElement('span');
+								count.className = 'badge finding-count';
+								count.style.color = color;
+								count.textContent = category.count + (category.count === 1 ? ' finding' : ' findings');
+
+								const code = document.createElement('span');
+								code.className = 'row-code';
+								code.textContent = 'VC' + String(position).padStart(3, '0');
+								code.setAttribute('aria-hidden', 'true');
+
+								meta.append(count, code);
+
+								// Title: readable issue name. Capitalizing first character for readability.
 								const readableName = category.name.replace(/-/g, ' ');
 								const displayName = readableName.charAt(0).toUpperCase() + readableName.slice(1);
-								const name = document.createElement('span');
-								name.className = 'finding-name';
+								const name = document.createElement('div');
+								name.className = 'row-title finding-name';
 								name.textContent = displayName;
-								
-								// Adding count for each finding category in the findings list.
-								const count = document.createElement('span');
-								count.className = 'finding-count';
-								count.textContent = String(category.count);
-								count.setAttribute('aria-label', category.count + ' findings');
 
-								label.append(swatch, name, count);
+								// Detail line: share of all findings.
+								const share = document.createElement('div');
+								share.className = 'row-detail';
+								share.textContent = Math.round(percentage) + '% of findings';
 
-								const bar = document.createElement('div');
-								bar.className = 'finding-bar';
-								bar.style.width = percentage + '%';
-								bar.style.background = color;
-								bar.setAttribute('aria-hidden', 'true');
-
-								item.append(bar, label);
+								item.append(meta, name, share);
 								list.appendChild(item);
 							}
 
@@ -578,13 +911,12 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 							for (const file of files) {
 								const fileItem = document.createElement('li');
 
-								const fileName = document.createElement('span');
-								fileName.className = 'file-name';
-								fileName.textContent = file.path;
-								fileName.title = file.path;
+								// Badge line: issue count and the Fix action.
+								const meta = document.createElement('div');
+								meta.className = 'row-meta';
 
 								const fileCount = document.createElement('span');
-								fileCount.className = 'file-count';
+								fileCount.className = 'badge file-count';
 								fileCount.textContent = file.count + (file.count === 1 ? ' issue' : ' issues');
 
 								const fixButton = document.createElement('button');
@@ -597,7 +929,28 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 									vscode.postMessage({ command: 'fix', file: file.path });
 								});
 
-								fileItem.append(fileName, fileCount, fixButton);
+								meta.append(fileCount, fixButton);
+
+								// Folder tab: the file's name. Body: its full path.
+								const fileTitle = document.createElement('div');
+								fileTitle.className = 'file-tab';
+								fileTitle.textContent = file.path.split('/').pop();
+								fileTitle.title = file.path;
+
+								const fileName = document.createElement('div');
+								fileName.className = 'row-detail file-name';
+								fileName.textContent = file.path;
+								fileName.title = file.path;
+
+								// Issue count and Fix sit in a drawer that opens on hover or keyboard focus.
+								const reveal = document.createElement('div');
+								reveal.className = 'file-reveal';
+								reveal.appendChild(meta);
+
+								// Focusable so keyboard users can open the folder and reach Fix.
+								fileItem.tabIndex = 0;
+
+								fileItem.append(fileTitle, fileName, reveal);
 								filesList.appendChild(fileItem);
 							}
 
