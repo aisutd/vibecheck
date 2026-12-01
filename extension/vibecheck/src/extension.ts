@@ -19,7 +19,7 @@ export function activate(context: vscode.ExtensionContext) {
 	// Outputs to console when extension is activated
 	console.log('VibeCheck extension is now active.');
 
-	const provider = new VibeCheckSidebar(context.extensionUri);
+	const provider = new VibeCheckSidebar(context.extensionUri, context.extensionMode);
 
 	context.subscriptions.push(
 		vscode.window.registerWebviewViewProvider(VibeCheckSidebar.viewType, provider)
@@ -129,8 +129,10 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 	private fixing = false;
 
 	// Constructor for the VibeCheckSidebar class that takes an extensionUri parameter and assigns it to a private member variable
-	constructor(private readonly extensionUri: vscode.Uri) {}
-	
+	constructor(
+		private readonly extensionUri: vscode.Uri,
+		private readonly extensionMode: vscode.ExtensionMode,
+	) {}
 	// Method that sets up the webview when the sidebar is opened, including HTML content and message listeners for scan and edit commands.
 	public resolveWebviewView(webviewView: vscode.WebviewView, context: vscode.WebviewViewResolveContext, token: vscode.CancellationToken) {
 		this.view = webviewView;
@@ -1264,15 +1266,25 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 		return;
 	}
 
-	const repoRoot = path.resolve(this.extensionUri.fsPath, '..', '..');
-	const runner = path.join(repoRoot, 'extension', 'zap', 'zap_runner.py');
-
+	const runnerRoot = this.extensionMode === vscode.ExtensionMode.Development
+		? path.resolve(this.extensionUri.fsPath, '..', '..')
+		: path.join(this.extensionUri.fsPath, 'runtime');
+	const runner = path.join(runnerRoot, 'extension', 'zap', 'zap_runner.py');
 	this.setScanning(true);
 	try {
 		await new Promise<void>((resolve, reject) => {
-			execFile(findPython(repoRoot), [runner, projectRoot], { cwd: repoRoot },
-				(error, _stdout, stderr) => {
-					if (error) {
+			const usePrebuiltZap = vscode.workspace
+				.getConfiguration('vibecheck')
+				.get<boolean>('usePrebuiltZap', false);
+
+			execFile(findPython(runnerRoot), [runner, projectRoot], {
+				cwd: runnerRoot,
+				env: usePrebuiltZap
+					? { ...process.env, VIBECHECK_USE_PREBUILT_ZAP: '1' }
+					: process.env,
+			},
+			(error, _stdout, stderr) => {
+				if (error) {
 						reject(new Error(stderr.trim() || error.message));
 						return;
 					}
@@ -1280,7 +1292,9 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 				});
 		});
 
-		await writeScanFindings(projectRoot, projectRoot);
+		const reportFolder = await ensureReportsFolder(projectRoot);
+		const normalReportFolder = latestReportsByWorkspace.get(path.resolve(projectRoot));
+		await writeScanFindings(reportFolder, projectRoot, normalReportFolder);
 	} catch (error) {
 		console.error('[VibeCheck Dynamic Scan]', error);
 		vscode.window.showErrorMessage('Dynamic scan unavailable. See the Debug Console for details.');
