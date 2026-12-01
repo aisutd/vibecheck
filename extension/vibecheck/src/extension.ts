@@ -145,7 +145,9 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 			if (message.command === 'scan') {
 				this.scan();
 			}
-
+			if (message.command === 'dynamicScan') {
+				void this.runDynamicScan();
+			}
 			// Fix button in the files list.
 			if (message.command === 'fix' && typeof message.file === 'string') {
 				void this.fixFromSidebar(message.file);
@@ -491,13 +493,19 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 						}
 
 						.actions {
+							display: flex;
+							flex-wrap: wrap;
+							justify-content: center;
+							gap: 0.75rem;
 							margin-top: 16px;
 						}
 						.run-button {
 							display: block;
-							width: clamp(160px, 60%, 240px);
-							margin: 0 auto;
-							height: 40px;
+							flex: 1 1 10rem;
+							min-width: 0;
+							max-width: 15rem;
+							margin: 0;
+							min-height: 2.75rem;
 							font-size: 16px;
 						}
 						.fix-button {
@@ -742,6 +750,7 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 
 						<div class="actions">
 							<button id="scan-button" class="pixel-button run-button">Run scan</button>
+							<button id="dynamic-scan-button" class="pixel-button run-button">Dynamic Scan</button>
 						</div>
 
 						<!-- Show scanning progress beneath the Run scan button. -->
@@ -783,6 +792,11 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 					<script nonce="${nonce}">
 						const vscode = acquireVsCodeApi();
 						const scanButton = document.getElementById('scan-button');
+						const dynamicScanButton = document.getElementById('dynamic-scan-button');
+
+						dynamicScanButton.addEventListener('click', () => {
+							vscode.postMessage({ command: 'dynamicScan' });
+						});
 
 						// For animating the mascot when scanning or fixing is in progress.
 						const mascotScene = document.getElementById('mascot-scene');
@@ -815,6 +829,7 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 							const busy = scanIsRunning || fixIsRunning;
 
 							scanButton.disabled = busy;
+							dynamicScanButton.disabled = busy;
 							scanButton.textContent = scanIsRunning
 								? 'Scanning…'
 								: 'Run scan';
@@ -1238,7 +1253,41 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 			type: 'scanState', scanning
 		});
 	}
+	private async runDynamicScan(): Promise<void> {
+	if (this.scanning) {
+		return;
+	}
 
+	const projectRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+	if (!projectRoot || !vscode.workspace.isTrusted) {
+		vscode.window.showErrorMessage('Dynamic scan unavailable. Open a trusted project folder first.');
+		return;
+	}
+
+	const repoRoot = path.resolve(this.extensionUri.fsPath, '..', '..');
+	const runner = path.join(repoRoot, 'extension', 'zap', 'zap_runner.py');
+
+	this.setScanning(true);
+	try {
+		await new Promise<void>((resolve, reject) => {
+			execFile(findPython(repoRoot), [runner, projectRoot], { cwd: repoRoot },
+				(error, _stdout, stderr) => {
+					if (error) {
+						reject(new Error(stderr.trim() || error.message));
+						return;
+					}
+					resolve();
+				});
+		});
+
+		await writeScanFindings(projectRoot);
+	} catch (error) {
+		console.error('[VibeCheck Dynamic Scan]', error);
+		vscode.window.showErrorMessage('Dynamic scan unavailable. See the Debug Console for details.');
+	} finally {
+		this.setScanning(false);
+	}
+}
 	// Creating Scan function to connect with opengrep and trufflehog runner.py files to scan the codebase for vulnerabilities.
 	public async scan() {
 		// Preliminary check to ensure that a workspace folder is open.
