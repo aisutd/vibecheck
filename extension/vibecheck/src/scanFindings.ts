@@ -15,7 +15,7 @@ interface FindingLine {
 }
 
 
-export async function writeScanFindings(reportFolder: string): Promise<void> {
+export async function writeScanFindings(reportFolder: string, projectRoot: string): Promise<void> {
 	const byFile = new Map<string, FindingLine[]>();
 
 	const add = (file: unknown, line: unknown, text: string) => {
@@ -42,7 +42,7 @@ export async function writeScanFindings(reportFolder: string): Promise<void> {
 		}
 	}
 
-		for (const finding of await readFindings(path.join(projectRoot, 'zap_findings.json'))) {
+	for (const finding of await readFindings(path.join(projectRoot, 'zap_findings.json'))) {
 		if (isObject(finding)) {
 			const fix = typeof finding.fix === 'string' && finding.fix ? ` Fix: ${finding.fix}` : '';
 			add(finding.file, finding.start_line, firstSentence(String(finding.message ?? '')) + fix);

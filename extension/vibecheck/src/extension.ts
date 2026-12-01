@@ -1280,7 +1280,7 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 				});
 		});
 
-		await writeScanFindings(projectRoot);
+		await writeScanFindings(projectRoot, projectRoot);
 	} catch (error) {
 		console.error('[VibeCheck Dynamic Scan]', error);
 		vscode.window.showErrorMessage('Dynamic scan unavailable. See the Debug Console for details.');
@@ -1454,7 +1454,7 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 
 				console.log('Combined scan results:', JSON.stringify(summary, null, 2));
 				try {
-					await writeScanFindings(outputPath);
+					await writeScanFindings(outputPath, targetPath);
 				} catch (error) {
 					const message = error instanceof Error ? error.message : String(error);
 					vscode.window.showWarningMessage(`Scan finished, but the findings file couldn't be written: ${message}`);
