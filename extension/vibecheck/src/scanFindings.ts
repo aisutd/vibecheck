@@ -4,7 +4,7 @@ import * as vscode from 'vscode';
 import * as path from 'node:path';
 import { writeFile } from 'node:fs/promises';
 import { isObject, readFindings, firstSentence } from './fixSummary';
-import { ensureReportsFolder } from './reportsFolder';
+import { showReportPreview } from './markdownPreview';
 
 const FINDINGS_FILE = 'scan-findings.md';
 
@@ -16,30 +16,43 @@ interface FindingLine {
 }
 
 
-export async function writeScanFindings(projectRoot: string): Promise<void> {
+export async function writeScanFindings(
+	reportFolder: string,
+	projectRoot: string,
+	normalReportFolder = reportFolder,
+	options: { openPreview: boolean; skipFiles?: ReadonlySet<string> } = { openPreview: true },
+): Promise<void> {
 	const byFile = new Map<string, FindingLine[]>();
+	const skipFiles = options.skipFiles ?? new Set<string>();
 
 	const add = (file: unknown, line: unknown, text: string) => {
-		if (typeof file !== 'string' || !file.trim()) {
+		if (typeof file !== 'string' || !file.trim() || skipFiles.has(file)) {
 			return;
 		}
-		const relativePath = path.isAbsolute(file) ? path.relative(projectRoot, file) : file;
+		const relativePath = file;
 		const lineNumber = Number(line);
 		const list = byFile.get(relativePath) ?? [];
 		list.push({ line: Number.isFinite(lineNumber) ? lineNumber : 0, text });
 		byFile.set(relativePath, list);
 	};
 
-	for (const finding of await readFindings(path.join(projectRoot, 'findings.json'))) {
+	for (const finding of await readFindings(path.join(normalReportFolder, 'findings.json'))) {
 		if (isObject(finding)) {
 			add(finding.file, finding.start_line, firstSentence(String(finding.message ?? '')));
 		}
 	}
 
 	
-	for (const finding of await readFindings(path.join(projectRoot, 'trufflehog_report.json'))) {
+	for (const finding of await readFindings(path.join(normalReportFolder, 'trufflehog_report.json'))) {
 		if (isObject(finding)) {
 			add(finding.file, finding.line, `Possible ${finding.detector} secret found in the code.`);
+		}
+	}
+
+	for (const finding of await readFindings(path.join(projectRoot, 'zap_findings.json'))) {
+		if (isObject(finding)) {
+			const fix = typeof finding.fix === 'string' && finding.fix ? ` Fix: ${finding.fix}` : '';
+			add(finding.file, finding.start_line, firstSentence(String(finding.message ?? '')) + fix);
 		}
 	}
 
@@ -49,6 +62,10 @@ export async function writeScanFindings(projectRoot: string): Promise<void> {
 	const scannedAt = new Date().toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }).replace(', ', ' at ');
 
 	const lines = ['# Vibe Check Findings', ''];
+
+	if (skipFiles.size > 0) {
+		lines.push(`Fixed since this scan (not re-scanned yet): ${[...skipFiles].sort().join(', ')}. Run a scan to confirm.`, '');
+	}
 
 	if (total === 0) {
 		lines.push(`Scanned on ${scannedAt}`, '', 'No issues found in this project.', '');
@@ -65,12 +82,7 @@ export async function writeScanFindings(projectRoot: string): Promise<void> {
 			lines.push('');
 		}
 	}
-
-
-
-		const findingsPath = path.join(await ensureReportsFolder(projectRoot), FINDINGS_FILE);
-
-	// Rewritten on every scan.
-	await writeFile(findingsPath, lines.join('\n'), 'utf8');
-	await vscode.commands.executeCommand('markdown.showPreviewToSide', vscode.Uri.file(findingsPath));
+	const findingsPath = path.join(reportFolder, FINDINGS_FILE);
+	await writeFile(findingsPath, lines.join('\n'), { encoding: 'utf8', flag: 'wx' });
+	await showReportPreview(vscode.Uri.file(findingsPath), { openIfMissing: options.openPreview });
 }

@@ -1,7 +1,7 @@
 // Imports 'vscode' module that contains VS Code extension API and reference it with the alias vscode in your code below
 import * as vscode from 'vscode';
 import { execFile } from "child_process";
-import { registerFixDiff, showFix } from "./fixDiff";
+import { registerFixDiff, showFix, fixedAwaitingSave } from "./fixDiff";
 
 // Importing spawn from node:child_process to run external commands for scanning codebase
 import { spawn } from 'node:child_process';
@@ -9,16 +9,17 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { loadReports, type ScanSummary } from './reports';
 import { writeScanFindings } from './scanFindings';
-import {rmSync} from 'node:fs';
-
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { ensureReportsFolder } from './reportsFolder';
 import { findPython } from './python';
+const latestReportsByWorkspace = new Map<string, string>();
 
 // VS Code calls this method when the VibeCheck extension is activated
 export function activate(context: vscode.ExtensionContext) {
 	// Outputs to console when extension is activated
 	console.log('VibeCheck extension is now active.');
 
-	const provider = new VibeCheckSidebar(context.extensionUri);
+	const provider = new VibeCheckSidebar(context.extensionUri, context.extensionMode);
 
 	context.subscriptions.push(
 		vscode.window.registerWebviewViewProvider(VibeCheckSidebar.viewType, provider)
@@ -31,6 +32,15 @@ export function activate(context: vscode.ExtensionContext) {
 
 	// Registering the fix diff provider
 	registerFixDiff(context);
+
+	// Saving a file with an accepted fix marks it fixed in the sidebar (no re-scan).
+	context.subscriptions.push(
+		vscode.workspace.onDidSaveTextDocument(document => {
+			if (fixedAwaitingSave.delete(document.uri.fsPath)) {
+				provider.markFixed(document.uri);
+			}
+		})
+	);
 		context.subscriptions.push(
 		vscode.commands.registerCommand('vibecheck.fixCurrentFile', async () => {
 			const editor = vscode.window.activeTextEditor;
@@ -54,15 +64,18 @@ async function fixFile(uri: vscode.Uri, extensionPath: string): Promise<void> {
 	}
 
 	// extension lives at <repo>/extension/vibecheck
-	const repoRoot = path.resolve(extensionPath, '..', '..');
-	const python = findPython(repoRoot);
+	const repoRoot = path.join(extensionPath, 'runtime');	const python = findPython(repoRoot);
 	const script = path.join(repoRoot, 'dataset', 'gemini', 'fix_and_diff.py');
 
 	// The scan writes its reports into the project folder; pass it so the fix reuses those findings.
 	const projectRoot = vscode.workspace.getWorkspaceFolder(uri)?.uri.fsPath;
 	const scriptArgs = ['-X', 'utf8', script, uri.fsPath, '--stdout'];
-	if (projectRoot) {
-		scriptArgs.push('--reports-dir', projectRoot);
+	const reportFolder = projectRoot
+	? latestReportsByWorkspace.get(path.resolve(projectRoot))
+	: undefined;
+
+	if (reportFolder && projectRoot) {
+		scriptArgs.push('--reports-dir', reportFolder, '--workspace-root', projectRoot);
 	}
 
 	await vscode.window.withProgress(
@@ -121,12 +134,20 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 	// True while a scan is running, so a second click can't start an overlapping scan.
 	private scanning = false;
 
+	// Files fixed and saved since the last scan (relative paths), left out of the summary.
+	private fixedSinceScan = new Set<string>();
+
+	// Fixed files saved while a scan was running; applied when it finishes.
+	private fixedWhileScanning: vscode.Uri[] = [];
+
 	// Used to trigger animation when fixing set to true
 	private fixing = false;
 
 	// Constructor for the VibeCheckSidebar class that takes an extensionUri parameter and assigns it to a private member variable
-	constructor(private readonly extensionUri: vscode.Uri) {}
-	
+	constructor(
+		private readonly extensionUri: vscode.Uri,
+		private readonly extensionMode: vscode.ExtensionMode,
+	) {}
 	// Method that sets up the webview when the sidebar is opened, including HTML content and message listeners for scan and edit commands.
 	public resolveWebviewView(webviewView: vscode.WebviewView, context: vscode.WebviewViewResolveContext, token: vscode.CancellationToken) {
 		this.view = webviewView;
@@ -141,7 +162,9 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 			if (message.command === 'scan') {
 				this.scan();
 			}
-
+			if (message.command === 'dynamicScan') {
+				void this.runDynamicScan();
+			}
 			// Fix button in the files list.
 			if (message.command === 'fix' && typeof message.file === 'string') {
 				void this.fixFromSidebar(message.file);
@@ -523,13 +546,19 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 						}
 
 						.actions {
+							display: flex;
+							flex-wrap: wrap;
+							justify-content: center;
+							gap: 0.75rem;
 							margin-top: 16px;
 						}
 						.run-wrap {
 							position: relative;
 							display: block;
-							width: clamp(160px, 60%, 240px);
-							margin: 0 auto;
+							flex: 1 1 10rem;
+							min-width: 0;
+							max-width: 15rem;
+							margin: 0;
 						}
 						.run-wrap:has(.run-button:focus-visible),
 						#files-list li:has(.fix-button:focus-visible) {
@@ -650,6 +679,11 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 						}
 						.findings-number.clean {
 							color: var(--vc-clean-text);
+						}
+						.fixed-note {
+							margin-top: 8px;
+							font-size: 12px;
+							color: var(--vc-panel-muted);
 						}
 						.all-clear {
 							margin-top: 8px;
@@ -1123,6 +1157,7 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 
 						<div class="actions">
 							<span class="run-wrap"><button id="scan-button" class="pixel-button run-button">Run scan</button></span>
+							<span class="run-wrap"><button id="dynamic-scan-button" class="pixel-button run-button">Dynamic Scan</button></span>
 						</div>
 
 						<!-- Show scanning progress beneath the Run scan button. -->
@@ -1141,6 +1176,7 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 								<h2 class="panel-title">Summary</h2>
 								<p id="findings-total"></p>
 								<p id="all-clear" class="all-clear" hidden>Nothing dug up. Your code looks clean.</p>
+								<p id="fixed-note" class="fixed-note" hidden></p>
 								<div id="strip-section">
 									<p class="bar-label">Total findings</p>
 									<div id="findings-strip" class="health-bar" aria-label="Findings by issue type"></div>
@@ -1164,6 +1200,11 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 					<script nonce="${nonce}">
 						const vscode = acquireVsCodeApi();
 						const scanButton = document.getElementById('scan-button');
+						const dynamicScanButton = document.getElementById('dynamic-scan-button');
+
+						dynamicScanButton.addEventListener('click', () => {
+							vscode.postMessage({ command: 'dynamicScan' });
+						});
 
 						// For animating the mascot when scanning or fixing is in progress.
 						const mascotScene = document.getElementById('mascot-scene');
@@ -1197,6 +1238,7 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 
 							scanButton.disabled = busy;
 							scanButton.classList.toggle('is-scanning', scanIsRunning);
+							dynamicScanButton.disabled = busy;
 							scanButton.textContent = scanIsRunning
 								? 'Scanning…'
 								: 'Run scan';
@@ -1609,6 +1651,12 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 
 							total.replaceChildren(number, caption);
 
+							// Files fixed and saved since the last scan are trusted, not re-scanned.
+							const fixedCount = message.summary.fixedSinceScan || 0;
+							const fixedNote = document.getElementById('fixed-note');
+							fixedNote.hidden = fixedCount === 0;
+							fixedNote.textContent = fixedCount + (fixedCount === 1 ? ' file' : ' files') + ' fixed since last scan · run a scan to confirm';
+
 							resultStatus = findingCount + (findingCount === 1 ? ' finding' : ' findings') + ' · ' + files.length + (files.length === 1 ? ' file' : ' files');
 							dockStatus.textContent = scanIsRunning ? 'Scanning…' : resultStatus;
 
@@ -1704,10 +1752,105 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 		this.view?.webview.postMessage({
 			type: 'scanState', scanning
 		});
+
+		if (!scanning && this.fixedWhileScanning.length > 0) {
+			const waiting = this.fixedWhileScanning.splice(0);
+			void (async () => {
+				for (const uri of waiting) {
+					await this.applyFixedFile(uri);
+				}
+			})();
+		}
 	}
 
+	// A file with an accepted fix was saved: trust the fix and update the sidebar and findings report.
+	public markFixed(uri: vscode.Uri): void {
+		if (this.scanning) {
+			this.fixedWhileScanning.push(uri);
+			return;
+		}
+		void this.applyFixedFile(uri);
+	}
+
+	private async applyFixedFile(uri: vscode.Uri): Promise<void> {
+		const projectRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+		const reportFolder = projectRoot ? latestReportsByWorkspace.get(path.resolve(projectRoot)) : undefined;
+		if (!projectRoot || !reportFolder || !this.latestSummary) {
+			return;
+		}
+
+		const relativePath = path.relative(projectRoot, uri.fsPath).split(path.sep).join('/');
+		if (!this.latestSummary.files.some(file => file.path === relativePath)) {
+			return;
+		}
+
+		this.fixedSinceScan.add(relativePath);
+		try {
+			const summary = await loadReports(reportFolder, this.fixedSinceScan);
+			summary.fixedSinceScan = this.fixedSinceScan.size;
+			this.latestSummary = summary;
+			this.view?.webview.postMessage({
+				type: 'scanResults',
+				summary
+			});
+			await writeScanFindings(await ensureReportsFolder(projectRoot), projectRoot, reportFolder, {
+				openPreview: false,
+				skipFiles: this.fixedSinceScan
+			});
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			vscode.window.showWarningMessage(`Fix saved, but the findings couldn't be updated: ${message}`);
+		}
+	}
+	private async runDynamicScan(): Promise<void> {
+	if (this.scanning) {
+		return;
+	}
+
+	const projectRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+	if (!projectRoot || !vscode.workspace.isTrusted) {
+		vscode.window.showErrorMessage('Dynamic scan unavailable. Open a trusted project folder first.');
+		return;
+	}
+
+	const runnerRoot = this.extensionMode === vscode.ExtensionMode.Development
+		? path.resolve(this.extensionUri.fsPath, '..', '..')
+		: path.join(this.extensionUri.fsPath, 'runtime');
+	const runner = path.join(runnerRoot, 'extension', 'zap', 'zap_runner.py');
+	this.setScanning(true);
+	try {
+		await new Promise<void>((resolve, reject) => {
+			const usePrebuiltZap = vscode.workspace
+				.getConfiguration('vibecheck')
+				.get<boolean>('usePrebuiltZap', false);
+
+			execFile(findPython(runnerRoot), [runner, projectRoot], {
+				cwd: runnerRoot,
+				env: usePrebuiltZap
+					? { ...process.env, VIBECHECK_USE_PREBUILT_ZAP: '1' }
+					: process.env,
+			},
+			(error, _stdout, stderr) => {
+				if (error) {
+						reject(new Error(stderr.trim() || error.message));
+						return;
+					}
+					resolve();
+				});
+		});
+
+		const reportFolder = await ensureReportsFolder(projectRoot);
+		const normalReportFolder = latestReportsByWorkspace.get(path.resolve(projectRoot));
+		await writeScanFindings(reportFolder, projectRoot, normalReportFolder);
+	} catch (error) {
+		console.error('[VibeCheck Dynamic Scan]', error);
+		vscode.window.showErrorMessage('Dynamic scan unavailable. See the Debug Console for details.');
+	} finally {
+		this.setScanning(false);
+	}
+}
 	// Creating Scan function to connect with opengrep and trufflehog runner.py files to scan the codebase for vulnerabilities.
-	public scan() {
+	public async scan() {
 		// Preliminary check to ensure that a workspace folder is open.
 		const folders = vscode.workspace.workspaceFolders;
 		if (!folders || folders.length === 0) {
@@ -1735,76 +1878,52 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 		const targetPath = folders[0].uri.fsPath;
 
 		// Locates the opengrep runner.py file in the opengrep directory relative to the extension's URI and constructs its file system path.
-		const opengrepRunnerPath = vscode.Uri.joinPath(
-			this.extensionUri,
-			'..',
-			'opengrep',
-			'runner.py'
-		).fsPath;
-
-		// Locates the trufflehog runner.py file in the trufflehog directory relative to the extension's URI and constructs its file system path.
-		const trufflehogRunnerPath = vscode.Uri.joinPath(
-			this.extensionUri,
-			'..',
-			'trufflehog',
-			'trufflehog_runner.py'
-		).fsPath;
-
-		// Logging the target path and runner path to console.
-		console.log('Project to scan:', targetPath);
-		console.log('Opengrep runner:', opengrepRunnerPath);
-		console.log('Trufflehog runner:', trufflehogRunnerPath);
-
-		const outputPath = targetPath;
-		// Finding two levels up.
-		const python = findPython(path.resolve(this.extensionUri.fsPath, '..', '..'));
-
-
-
-		// Clearing older reports before starting scan runners.
+		let outputPath: string;
+		let dockerReportPath: string;
 		try {
-			for (const name of ['findings.json', 'trufflehog_report.json']) {
-				rmSync(path.join(outputPath, name), { force: true });
-			}
+
+			outputPath = await ensureReportsFolder(targetPath);
+			dockerReportPath = mkdtempSync(
+				path.join(realpathSync(os.tmpdir()), 'vibecheck-scan-')
+			);
 		} catch (error) {
-			const message = error instanceof Error
-				? error.message
-				: String(error);
-
-			vscode.window.showErrorMessage(`Could not clear old reports: ${message}`);
-
+			vscode.window.showErrorMessage(`Could not create scan report folder: ${error}`);
 			this.setScanning(false);
 			return;
 		}
 
-		// Runs the Opengrep scanner script with the runner and target paths.
-		console.log('Opengrep scan in progress...');
-		const opengrepScanner = spawn(
-			python,
-			[opengrepRunnerPath, targetPath, '--out', outputPath],
-			{
-				cwd: targetPath,
-				env: {
-					...process.env,
-					PATH: [
-						path.join(os.homedir(), '.opengrep', 'cli', 'latest'),
-						process.env.PATH ?? ''
-					].join(path.delimiter)
-				}
-			}
-		);
+		const containerWorkspace = '/workspace';
 
-		// Runs the Trufflehog scanner script with the runner and target paths.
-		console.log('Trufflehog scan in progress...');
-		const trufflehogScanner = spawn(
-			python,
-			[trufflehogRunnerPath, targetPath, '--output', outputPath, '--no-verification'],
-			{
-				cwd: targetPath,
-				env: process.env
-			}
-		);
+		// Docker parses --mount as comma-separated fields. Quote the
+		// whole source field so commas in a host path stay in the path.
+		const mountSource = (hostPath: string): string =>
+			`"source=${hostPath.replace(/"/g, '""')}"`;
 
+		const dockerArgs = [
+			'run', '--rm',
+			'--network', 'none',
+			'--memory', '1g',
+			'--cpus', '2',
+			'--mount', `type=bind,${mountSource(targetPath)},target=${containerWorkspace},readonly`,
+			// Hide VibeCheck's own saved reports so old reports aren't scanned as findings.
+			'--mount', `type=tmpfs,target=${containerWorkspace}/.vibecheck`,
+			'--mount', `type=bind,${mountSource(dockerReportPath)},target=/reports`,
+			'vibecheck-scanner:dev',
+		];
+
+		const opengrepScanner = spawn('docker', [
+			...dockerArgs,
+			'timeout', '--kill-after=10s', '5m',
+			'python', 'extension/opengrep/runner.py',
+			containerWorkspace, '--out', '/reports',
+		]);
+
+		const trufflehogScanner = spawn('docker', [
+			...dockerArgs,
+			'timeout', '--kill-after=10s', '5m',
+			'python', 'extension/trufflehog/trufflehog_runner.py',
+			containerWorkspace, '--output', '/reports', '--no-verification',
+		]);
 		// Log the output of the runners to the debug console.
 		opengrepScanner.stdout.on('data', data => {
 			console.log('[Opengrep]',data.toString().trim());
@@ -1849,9 +1968,45 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 					vscode.window.showErrorMessage('Scan failed. Both Opengrep and TruffleHog must complete successfully.');
 					return;
 				}
+				for (const name of ['findings.json', 'trufflehog_report.json']) {
+					const report = JSON.parse(readFileSync(path.join(dockerReportPath, name), 'utf8'));
+
+					if (!Array.isArray(report?.findings)) {
+						throw new Error(`${name} is missing its findings list.`);
+					}
+
+					for (const finding of report.findings) {
+						if (typeof finding?.file !== 'string') {
+							throw new Error(`${name} contains a finding without a file path.`);
+						}
+
+						const prefix = `${containerWorkspace}/`;
+						const relativePath: string = finding.file.startsWith(prefix)
+							? finding.file.slice(prefix.length)
+							: finding.file;
+
+						if (
+							path.posix.isAbsolute(relativePath) ||
+							path.win32.isAbsolute(relativePath) ||
+							/[:\\\u0000]/.test(relativePath) ||
+							relativePath.split('/').some(part => part === '' || part === '.' || part === '..')
+						) {
+							throw new Error(`${name} contains an invalid project-relative path.`);
+						}
+
+						finding.file = relativePath;
+					}
+
+					writeFileSync(path.join(outputPath, name), JSON.stringify(report, null, 2), {
+						encoding: 'utf8',
+						flag: 'wx',
+						mode: 0o600,
+					});
+				}
 
 				const summary = await loadReports(outputPath);
-
+				latestReportsByWorkspace.set(path.resolve(targetPath), outputPath);
+				this.fixedSinceScan.clear();
 				// Saves the scan results so they can be shown again later.
 				this.latestSummary = summary;
 
@@ -1863,7 +2018,7 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 
 				console.log('Combined scan results:', JSON.stringify(summary, null, 2));
 				try {
-					await writeScanFindings(outputPath);
+					await writeScanFindings(outputPath, targetPath);
 				} catch (error) {
 					const message = error instanceof Error ? error.message : String(error);
 					vscode.window.showWarningMessage(`Scan finished, but the findings file couldn't be written: ${message}`);
@@ -1879,6 +2034,11 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 				);
 			} finally {
 				this.setScanning(false);
+				try {
+					rmSync(dockerReportPath, { recursive: true, force: true });
+				} catch (error) {
+					console.warn('Could not remove temporary Docker scan reports:', error);
+				}
 			}
 		};
 

@@ -6,6 +6,7 @@ import { execFile } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
 import { findPython } from './python';
 import { ensureReportsFolder } from './reportsFolder';
+import { showReportPreview } from './markdownPreview';
 
 
 const SUMMARY_FILE = 'summary.md';
@@ -323,5 +324,5 @@ export async function appendFixSummary(
 
 	await writeFile(dataPath, JSON.stringify(records, null, 2), 'utf8');
 	await writeFile(summaryPath, renderSummary(records), 'utf8');
-	await vscode.commands.executeCommand('markdown.showPreviewToSide', vscode.Uri.file(summaryPath));
+	await showReportPreview(vscode.Uri.file(summaryPath), { openIfMissing: true });
 }
