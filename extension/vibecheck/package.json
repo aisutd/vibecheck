@@ -21,16 +21,16 @@
         "command": "vibecheck.acceptFix",
         "title": "VibeCheck: Accept fix",
         "icon": {
-          "light": "media/accept-icon.svg",
-          "dark": "media/accept-icon.svg"
+          "light": "media/accept-pixel.svg",
+          "dark": "media/accept-pixel.svg"
         }
       },
       {
         "command": "vibecheck.rejectFix",
         "title": "VibeCheck: Reject fix",
         "icon": {
-          "light": "media/reject-icon.svg",
-          "dark": "media/reject-icon.svg"
+          "light": "media/reject-pixel.svg",
+          "dark": "media/reject-pixel.svg"
         }
       },
       {
