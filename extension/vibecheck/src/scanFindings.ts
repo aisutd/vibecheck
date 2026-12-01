@@ -42,6 +42,13 @@ export async function writeScanFindings(reportFolder: string): Promise<void> {
 		}
 	}
 
+		for (const finding of await readFindings(path.join(projectRoot, 'zap_findings.json'))) {
+		if (isObject(finding)) {
+			const fix = typeof finding.fix === 'string' && finding.fix ? ` Fix: ${finding.fix}` : '';
+			add(finding.file, finding.start_line, firstSentence(String(finding.message ?? '')) + fix);
+		}
+	}
+
 
 	const files = [...byFile].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
 	const total = files.reduce((sum, [, list]) => sum + list.length, 0);
