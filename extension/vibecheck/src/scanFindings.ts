@@ -16,7 +16,12 @@ interface FindingLine {
 }
 
 
-export async function writeScanFindings(reportFolder: string, options: { openPreview: boolean } = { openPreview: true }): Promise<void> {
+export async function writeScanFindings(
+	reportFolder: string,
+	projectRoot: string,
+	normalReportFolder = reportFolder,
+	options: { openPreview: boolean } = { openPreview: true },
+): Promise<void> {
 	const byFile = new Map<string, FindingLine[]>();
 
 	const add = (file: unknown, line: unknown, text: string) => {
@@ -30,16 +35,23 @@ export async function writeScanFindings(reportFolder: string, options: { openPre
 		byFile.set(relativePath, list);
 	};
 
-	for (const finding of await readFindings(path.join(reportFolder, 'findings.json'))) {
+	for (const finding of await readFindings(path.join(normalReportFolder, 'findings.json'))) {
 		if (isObject(finding)) {
 			add(finding.file, finding.start_line, firstSentence(String(finding.message ?? '')));
 		}
 	}
 
 	
-	for (const finding of await readFindings(path.join(reportFolder, 'trufflehog_report.json'))) {
+	for (const finding of await readFindings(path.join(normalReportFolder, 'trufflehog_report.json'))) {
 		if (isObject(finding)) {
 			add(finding.file, finding.line, `Possible ${finding.detector} secret found in the code.`);
+		}
+	}
+
+	for (const finding of await readFindings(path.join(projectRoot, 'zap_findings.json'))) {
+		if (isObject(finding)) {
+			const fix = typeof finding.fix === 'string' && finding.fix ? ` Fix: ${finding.fix}` : '';
+			add(finding.file, finding.start_line, firstSentence(String(finding.message ?? '')) + fix);
 		}
 	}
 

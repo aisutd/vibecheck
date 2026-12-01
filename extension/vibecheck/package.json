@@ -12,6 +12,17 @@
   "activationEvents": ["onStartupFinished"],
   "main": "./out/extension.js",
   "contributes": {
+    "configuration": {
+      "title": "VibeCheck",
+      "properties": {
+        "vibecheck.usePrebuiltZap": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "description": "Use the locally built vibecheck-zap:dev image for Dynamic Scan."
+        }
+      }
+    },
     "commands": [
       {
         "command": "vibecheck.scan",
@@ -21,16 +32,16 @@
         "command": "vibecheck.acceptFix",
         "title": "VibeCheck: Accept fix",
         "icon": {
-          "light": "media/accept-icon.svg",
-          "dark": "media/accept-icon.svg"
+          "light": "media/accept-pixel.svg",
+          "dark": "media/accept-pixel.svg"
         }
       },
       {
         "command": "vibecheck.rejectFix",
         "title": "VibeCheck: Reject fix",
         "icon": {
-          "light": "media/reject-icon.svg",
-          "dark": "media/reject-icon.svg"
+          "light": "media/reject-pixel.svg",
+          "dark": "media/reject-pixel.svg"
         }
       },
       {
@@ -76,7 +87,8 @@
     }
   },
   "scripts": {
-    "vscode:prepublish": "npm run compile",
+    "vscode:prepublish": "npm run bundle:zap && npm run compile",
+    "bundle:zap": "node -e \"const fs = require('node:fs'); const dest = 'runtime/extension/zap'; fs.mkdirSync(dest, { recursive: true }); for (const file of ['zap_runner.py', 'zap_convert.py', 'explain.py']) fs.copyFileSync('../zap/' + file, dest + '/' + file);\"",
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
     "pretest": "npm run compile && npm run lint",
