@@ -52,6 +52,9 @@
         }
       ]
     },
+    "markdown.previewStyles": [
+      "./media/markdown-preview.css"
+    ],
     "viewsContainers": {
       "activitybar": [
         {

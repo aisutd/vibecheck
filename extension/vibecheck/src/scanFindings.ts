@@ -4,6 +4,7 @@ import * as vscode from 'vscode';
 import * as path from 'node:path';
 import { writeFile } from 'node:fs/promises';
 import { isObject, readFindings, firstSentence } from './fixSummary';
+import { showReportPreview } from './markdownPreview';
 
 const FINDINGS_FILE = 'scan-findings.md';
 
@@ -15,7 +16,7 @@ interface FindingLine {
 }
 
 
-export async function writeScanFindings(reportFolder: string): Promise<void> {
+export async function writeScanFindings(reportFolder: string, options: { openPreview: boolean } = { openPreview: true }): Promise<void> {
 	const byFile = new Map<string, FindingLine[]>();
 
 	const add = (file: unknown, line: unknown, text: string) => {
@@ -66,5 +67,5 @@ export async function writeScanFindings(reportFolder: string): Promise<void> {
 	}
 	const findingsPath = path.join(reportFolder, FINDINGS_FILE);
 	await writeFile(findingsPath, lines.join('\n'), { encoding: 'utf8', flag: 'wx' });
-	await vscode.commands.executeCommand('markdown.showPreviewToSide', vscode.Uri.file(findingsPath));
+	await showReportPreview(vscode.Uri.file(findingsPath), { openIfMissing: options.openPreview });
 }

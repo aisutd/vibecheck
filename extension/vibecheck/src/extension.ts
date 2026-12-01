@@ -1,7 +1,7 @@
 // Imports 'vscode' module that contains VS Code extension API and reference it with the alias vscode in your code below
 import * as vscode from 'vscode';
 import { execFile } from "child_process";
-import { registerFixDiff, showFix } from "./fixDiff";
+import { registerFixDiff, showFix, pendingRescan } from "./fixDiff";
 
 // Importing spawn from node:child_process to run external commands for scanning codebase
 import { spawn } from 'node:child_process';
@@ -32,6 +32,15 @@ export function activate(context: vscode.ExtensionContext) {
 
 	// Registering the fix diff provider
 	registerFixDiff(context);
+
+	// Re-scan after a file with an accepted fix is saved.
+	context.subscriptions.push(
+		vscode.workspace.onDidSaveTextDocument(document => {
+			if (pendingRescan.delete(document.uri.fsPath)) {
+				provider.requestRescan();
+			}
+		})
+	);
 		context.subscriptions.push(
 		vscode.commands.registerCommand('vibecheck.fixCurrentFile', async () => {
 			const editor = vscode.window.activeTextEditor;
@@ -124,6 +133,9 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 
 	// True while a scan is running, so a second click can't start an overlapping scan.
 	private scanning = false;
+
+	// A re-scan requested while a scan or fix was running.
+	private rescanQueued = false;
 
 	// Used to trigger animation when fixing set to true
 	private fixing = false;
@@ -808,10 +820,32 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 		this.view?.webview.postMessage({
 			type: 'scanState', scanning
 		});
+
+		if (!scanning) {
+			this.runQueuedRescan();
+		}
+	}
+
+	// Asks for a re-scan; if a scan or fix is busy, one re-scan runs after it.
+	public requestRescan(): void {
+		if (this.scanning || this.fixing) {
+			this.rescanQueued = true;
+			return;
+		}
+		void this.scan({ auto: true });
+	}
+
+	private runQueuedRescan(): void {
+		if (!this.rescanQueued || this.scanning || this.fixing) {
+			return;
+		}
+		this.rescanQueued = false;
+		setTimeout(() => this.requestRescan(), 0);
 	}
 
 	// Creating Scan function to connect with opengrep and trufflehog runner.py files to scan the codebase for vulnerabilities.
-	public async scan() {
+	// auto: a re-scan after a saved fix; it never opens or focuses a preview.
+	public async scan(options: { auto?: boolean } = {}) {
 		// Preliminary check to ensure that a workspace folder is open.
 		const folders = vscode.workspace.workspaceFolders;
 		if (!folders || folders.length === 0) {
@@ -976,7 +1010,7 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 
 				console.log('Combined scan results:', JSON.stringify(summary, null, 2));
 				try {
-					await writeScanFindings(outputPath);
+					await writeScanFindings(outputPath, { openPreview: !options.auto });
 				} catch (error) {
 					const message = error instanceof Error ? error.message : String(error);
 					vscode.window.showWarningMessage(`Scan finished, but the findings file couldn't be written: ${message}`);
@@ -1070,6 +1104,7 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 				type: 'fixState',
 				fixing: false
 			});
+			this.runQueuedRescan();
 		}
 	}
 
