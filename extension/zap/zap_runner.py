@@ -1,10 +1,10 @@
 import json
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
-import urllib.error
-import urllib.request
 from pathlib import Path
 
 from zap_convert import zap_to_findings
@@ -14,14 +14,34 @@ NETWORK = "vc-net-run"
 APP = "vc-target"
 IMAGE = "vc-target-image"
 ZAP_IMAGE = "ghcr.io/zaproxy/zaproxy:stable"
+TOTAL_TIMEOUT = 600  # seconds for the whole scan
+
+_deadline = None
 
 
 class ZapError(Exception):
     """The dynamic scan could not run."""
 
 
-def docker(*args, timeout=900):
-    return subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout)
+def docker(*args, timeout=300):
+    """Run a docker command, never past the overall deadline."""
+    left = (_deadline - time.time()) if _deadline else timeout
+    if left <= 0:
+        raise ZapError("Overall time limit reached.")
+    try:
+        return subprocess.run(["docker", *args], capture_output=True,
+                              text=True, timeout=min(timeout, left))
+    except subprocess.TimeoutExpired:
+        raise ZapError("A Docker step took too long.")
+
+
+def cleanup():
+    """Remove everything we created. Never raises."""
+    for args in (("rm", "-f", APP), ("network", "rm", NETWORK), ("rmi", "-f", IMAGE)):
+        try:
+            subprocess.run(["docker", *args], capture_output=True, timeout=60)
+        except Exception:
+            pass
 
 
 def find_port(project: Path):
@@ -32,54 +52,70 @@ def find_port(project: Path):
     return int(match.group(1)) if match else None
 
 
-def wait_until_up(url, seconds=120):
+# Runs inside the private network, using python that ships in the ZAP image.
+CHECK_CODE = (
+    "import urllib.request, urllib.error, sys\n"
+    "try:\n"
+    "    urllib.request.urlopen(sys.argv[1], timeout=3)\n"
+    "except urllib.error.HTTPError:\n"
+    "    pass\n"
+    "except Exception:\n"
+    "    sys.exit(1)\n"
+)
+
+
+def wait_until_up(port, seconds=120):
     end = time.time() + seconds
     while time.time() < end:
-        try:
-            urllib.request.urlopen(url, timeout=3)
+        state = docker("inspect", "-f", "{{.State.Running}}", APP)
+        if state.stdout.strip() != "true":
+            logs = docker("logs", "--tail", "15", APP)
+            raise ZapError("The app stopped right after starting:\n" + (logs.stdout + logs.stderr)[-300:])
+        r = docker("run", "--rm", "--network", NETWORK, "--memory", "256m",
+                   ZAP_IMAGE, "python3", "-c", CHECK_CODE, f"http://{APP}:{port}")
+        if r.returncode == 0:
             return
-        except urllib.error.HTTPError:
-            return  # app answered (even with an error page), so it is up
-        except Exception:
-            time.sleep(3)
+        time.sleep(3)
     raise ZapError(f"App did not start within {seconds} seconds.")
 
 
-def run_zap(project: Path, workdir: Path, port=None):
+def run_zap(project: Path, port=None):
+    global _deadline
+    _deadline = time.time() + TOTAL_TIMEOUT
     if docker("info").returncode != 0:
         raise ZapError("Docker is not running. Open Docker Desktop.")
     port = port or find_port(project)
     if not port:
         raise ZapError("Could not find the app's port. Pass it with --port.")
+    workdir = Path(tempfile.mkdtemp(prefix="vc-zap-"))  # fresh and empty every run
+    workdir.chmod(0o777)
     try:
-        docker("rm", "-f", APP)  # clear any leftover container from an earlier run
-        docker("network", "rm", NETWORK)  # and any leftover network
+        cleanup()  # clear leftovers from an earlier run
         docker("network", "create", NETWORK)
-        b = docker("build", "-t", IMAGE, str(project))
+        b = docker("build", "-t", IMAGE, str(project), timeout=TOTAL_TIMEOUT)
         if b.returncode != 0:
             raise ZapError("Could not build the app:\n" + b.stderr[-400:])
         r = docker("run", "-d", "--name", APP, "--network", NETWORK,
-                   "-p", f"{port}:{port}", "--memory", "1g", "--cpus", "1",
-                   "--pids-limit", "256", "--cap-drop", "ALL",
-                   "--security-opt", "no-new-privileges", IMAGE)
+                   "--memory", "1g", "--cpus", "1", "--pids-limit", "256",
+                   "--cap-drop", "ALL", "--security-opt", "no-new-privileges", IMAGE)
         if r.returncode != 0:
             raise ZapError("Could not start the app:\n" + r.stderr[-300:])
-        wait_until_up(f"http://localhost:{port}")
+        wait_until_up(port)
         r = docker("run", "--rm", "--network", NETWORK,
+                   "--memory", "2g", "--cpus", "2",
                    "-v", f"{workdir}:/zap/wrk/:rw", ZAP_IMAGE,
                    "zap-baseline.py", "-t", f"http://{APP}:{port}",
-                   "-J", "zap.json", "-I", timeout=600)
+                   "-J", "zap.json", "-I", timeout=TOTAL_TIMEOUT)
+        if r.returncode not in (0, 1, 2):
+            raise ZapError(f"ZAP failed (exit code {r.returncode}):\n" + r.stdout[-300:])
         report = workdir / "zap.json"
         if not report.exists():
             raise ZapError("ZAP made no report:\n" + r.stdout[-300:])
-        findings = add_fixes(zap_to_findings(json.loads(report.read_text(encoding="utf-8"))))
-        report.unlink()  # remove the temporary ZAP report
-        (workdir / "zap.yaml").unlink(missing_ok=True)  # and ZAP's plan file
-        return findings
+        raw = json.loads(report.read_text(encoding="utf-8"))
+        return add_fixes(zap_to_findings(raw))
     finally:
-        docker("rm", "-f", APP)
-        docker("network", "rm", NETWORK)
-        docker("rmi", "-f", IMAGE)
+        cleanup()
+        shutil.rmtree(workdir, ignore_errors=True)
 
 
 if __name__ == "__main__":
@@ -89,10 +125,15 @@ if __name__ == "__main__":
     port = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else None
     start = time.time()
     try:
-        findings = run_zap(project, project, port)
+        if not project.is_dir():
+            raise ZapError(f"Project folder not found: {project}")
+        out = project / "zap_findings.json"
+        if out.is_symlink():
+            raise ZapError("zap_findings.json is a symlink, refusing to write through it.")
+        findings = run_zap(project, port)
     except ZapError as e:
         sys.exit(f"Dynamic scan unavailable: {e}")
-    (project / "zap_findings.json").write_text(
+    out.write_text(
         json.dumps({"count": len(findings), "findings": findings}, indent=2),
         encoding="utf-8",
     )
