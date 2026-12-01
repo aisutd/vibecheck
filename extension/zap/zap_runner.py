@@ -75,7 +75,7 @@ def wait_until_up(port, seconds=120):
                    ZAP_IMAGE, "python3", "-c", CHECK_CODE, f"http://{APP}:{port}")
         if r.returncode == 0:
             return
-        time.sleep(3)
+        time.sleep(0.25)
     raise ZapError(f"App did not start within {seconds} seconds.")
 
 
