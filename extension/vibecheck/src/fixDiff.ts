@@ -11,8 +11,8 @@ interface PendingFix {
 // Fixes waiting for the user to accept or reject.
 const fixes = new Map<string, PendingFix>();
 
-// Files with an accepted fix; saving one of them triggers a re-scan.
-export const pendingRescan = new Set<string>();
+// Files with an accepted fix; saving one marks it fixed in the sidebar.
+export const fixedAwaitingSave = new Set<string>();
 
 class FixedContentProvider implements vscode.TextDocumentContentProvider {
   private emitter = new vscode.EventEmitter<vscode.Uri>();
@@ -95,7 +95,7 @@ async function acceptFix(): Promise<void> {
   const fullRange = new vscode.Range(doc.positionAt(0), doc.positionAt(doc.getText().length));
   edit.replace(fix.originalUri, fullRange, fix.fixedCode);
   if (await vscode.workspace.applyEdit(edit)) {
-    pendingRescan.add(fix.originalUri.fsPath);
+    fixedAwaitingSave.add(fix.originalUri.fsPath);
   }
 
   fixes.delete(key);

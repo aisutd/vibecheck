@@ -1,7 +1,7 @@
 // Imports 'vscode' module that contains VS Code extension API and reference it with the alias vscode in your code below
 import * as vscode from 'vscode';
 import { execFile } from "child_process";
-import { registerFixDiff, showFix, pendingRescan } from "./fixDiff";
+import { registerFixDiff, showFix, fixedAwaitingSave } from "./fixDiff";
 
 // Importing spawn from node:child_process to run external commands for scanning codebase
 import { spawn } from 'node:child_process';
@@ -33,11 +33,11 @@ export function activate(context: vscode.ExtensionContext) {
 	// Registering the fix diff provider
 	registerFixDiff(context);
 
-	// Re-scan after a file with an accepted fix is saved.
+	// Saving a file with an accepted fix marks it fixed in the sidebar (no re-scan).
 	context.subscriptions.push(
 		vscode.workspace.onDidSaveTextDocument(document => {
-			if (pendingRescan.delete(document.uri.fsPath)) {
-				provider.requestRescan();
+			if (fixedAwaitingSave.delete(document.uri.fsPath)) {
+				provider.markFixed(document.uri);
 			}
 		})
 	);
@@ -134,8 +134,11 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 	// True while a scan is running, so a second click can't start an overlapping scan.
 	private scanning = false;
 
-	// A re-scan requested while a scan or fix was running.
-	private rescanQueued = false;
+	// Files fixed and saved since the last scan (relative paths), left out of the summary.
+	private fixedSinceScan = new Set<string>();
+
+	// Fixed files saved while a scan was running; applied when it finishes.
+	private fixedWhileScanning: vscode.Uri[] = [];
 
 	// Used to trigger animation when fixing set to true
 	private fixing = false;
@@ -631,6 +634,11 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 						.findings-number.clean {
 							color: var(--vc-clean-text);
 						}
+						.fixed-note {
+							margin-top: 8px;
+							font-size: 12px;
+							color: var(--vc-panel-muted);
+						}
 						.all-clear {
 							margin-top: 8px;
 						}
@@ -783,6 +791,7 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 								<h2 class="panel-title">Summary</h2>
 								<p id="findings-total"></p>
 								<p id="all-clear" class="all-clear" hidden>Nothing dug up. Your code looks clean.</p>
+								<p id="fixed-note" class="fixed-note" hidden></p>
 								<div id="strip-section">
 									<p class="bar-label">Total findings</p>
 									<div id="findings-strip" class="health-bar" aria-label="Findings by issue type"></div>
@@ -1171,6 +1180,12 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 
 							total.replaceChildren(number, caption);
 
+							// Files fixed and saved since the last scan are trusted, not re-scanned.
+							const fixedCount = message.summary.fixedSinceScan || 0;
+							const fixedNote = document.getElementById('fixed-note');
+							fixedNote.hidden = fixedCount === 0;
+							fixedNote.textContent = fixedCount + (fixedCount === 1 ? ' file' : ' files') + ' fixed since last scan · run a scan to confirm';
+
 							resultStatus = findingCount + (findingCount === 1 ? ' finding' : ' findings') + ' · ' + files.length + (files.length === 1 ? ' file' : ' files');
 							dockStatus.textContent = scanIsRunning ? 'Scanning…' : resultStatus;
 
@@ -1267,26 +1282,54 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 			type: 'scanState', scanning
 		});
 
-		if (!scanning) {
-			this.runQueuedRescan();
+		if (!scanning && this.fixedWhileScanning.length > 0) {
+			const waiting = this.fixedWhileScanning.splice(0);
+			void (async () => {
+				for (const uri of waiting) {
+					await this.applyFixedFile(uri);
+				}
+			})();
 		}
 	}
 
-	// Asks for a re-scan; if a scan or fix is busy, one re-scan runs after it.
-	public requestRescan(): void {
-		if (this.scanning || this.fixing) {
-			this.rescanQueued = true;
+	// A file with an accepted fix was saved: trust the fix and update the sidebar and findings report.
+	public markFixed(uri: vscode.Uri): void {
+		if (this.scanning) {
+			this.fixedWhileScanning.push(uri);
 			return;
 		}
-		void this.scan({ auto: true });
+		void this.applyFixedFile(uri);
 	}
 
-	private runQueuedRescan(): void {
-		if (!this.rescanQueued || this.scanning || this.fixing) {
+	private async applyFixedFile(uri: vscode.Uri): Promise<void> {
+		const projectRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+		const reportFolder = projectRoot ? latestReportsByWorkspace.get(path.resolve(projectRoot)) : undefined;
+		if (!projectRoot || !reportFolder || !this.latestSummary) {
 			return;
 		}
-		this.rescanQueued = false;
-		setTimeout(() => this.requestRescan(), 0);
+
+		const relativePath = path.relative(projectRoot, uri.fsPath).split(path.sep).join('/');
+		if (!this.latestSummary.files.some(file => file.path === relativePath)) {
+			return;
+		}
+
+		this.fixedSinceScan.add(relativePath);
+		try {
+			const summary = await loadReports(reportFolder, this.fixedSinceScan);
+			summary.fixedSinceScan = this.fixedSinceScan.size;
+			this.latestSummary = summary;
+			this.view?.webview.postMessage({
+				type: 'scanResults',
+				summary
+			});
+			await writeScanFindings(await ensureReportsFolder(projectRoot), projectRoot, reportFolder, {
+				openPreview: false,
+				skipFiles: this.fixedSinceScan
+			});
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			vscode.window.showWarningMessage(`Fix saved, but the findings couldn't be updated: ${message}`);
+		}
 	}
 	private async runDynamicScan(): Promise<void> {
 	if (this.scanning) {
@@ -1336,8 +1379,7 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 	}
 }
 	// Creating Scan function to connect with opengrep and trufflehog runner.py files to scan the codebase for vulnerabilities.
-	// auto: a re-scan after a saved fix; it never opens or focuses a preview.
-	public async scan(options: { auto?: boolean } = {}) {
+	public async scan() {
 		// Preliminary check to ensure that a workspace folder is open.
 		const folders = vscode.workspace.workspaceFolders;
 		if (!folders || folders.length === 0) {
@@ -1392,6 +1434,8 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 			'--memory', '1g',
 			'--cpus', '2',
 			'--mount', `type=bind,${mountSource(targetPath)},target=${containerWorkspace},readonly`,
+			// Hide VibeCheck's own saved reports so old reports aren't scanned as findings.
+			'--mount', `type=tmpfs,target=${containerWorkspace}/.vibecheck`,
 			'--mount', `type=bind,${mountSource(dockerReportPath)},target=/reports`,
 			'vibecheck-scanner:dev',
 		];
@@ -1491,6 +1535,7 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 
 				const summary = await loadReports(outputPath);
 				latestReportsByWorkspace.set(path.resolve(targetPath), outputPath);
+				this.fixedSinceScan.clear();
 				// Saves the scan results so they can be shown again later.
 				this.latestSummary = summary;
 
@@ -1596,7 +1641,6 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 				type: 'fixState',
 				fixing: false
 			});
-			this.runQueuedRescan();
 		}
 	}
 
