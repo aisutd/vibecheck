@@ -25,8 +25,16 @@
     },
     "commands": [
       {
+        "command": "vibecheck.enablePrePush",
+        "title": "VibeCheck: Enable Scan Prompt Before GitHub Push"
+      },
+      {
         "command": "vibecheck.scan",
         "title": "VibeCheck: Scan codebase"
+      },
+      {
+        "command": "vibecheck.scanFile",
+        "title": "Vibe Check: Scan this file"
       },
       {
         "command": "vibecheck.acceptFix",
@@ -50,6 +58,9 @@
       }
     ],
     "menus": {
+      "scm/title": [
+        { "command": "vibecheck.enablePrePush", "when": "scmProvider == git && isWorkspaceTrusted && !vibecheck.pushPromptEnabled" }
+      ],
       "editor/title": [
         {
           "command": "vibecheck.acceptFix",
@@ -60,6 +71,19 @@
           "command": "vibecheck.rejectFix",
           "when": "vibecheck.fixDiffActive",
           "group": "navigation@2"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "vibecheck.scanFile",
+          "when": "resourceScheme == file && (resourceExtname =~ /^\\.(py|js|jsx|ts|tsx)$/i || resourceFilename =~ /^\\.env(\\..+)?$/)",
+          "group": "vibecheck@1"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "vibecheck.scanFile",
+          "when": "editorIsOpen"
         }
       ]
     },
@@ -75,7 +99,10 @@
         }
       ]
     },
-    "views": { 
+    "views": {
+      "scm": [
+        { "type": "webview", "id": "vibecheck.prePush", "name": "VibeCheck", "when": "isWorkspaceTrusted && workspaceFolderCount > 0", "visibility": "visible" }
+      ],
       "vibecheck": [
         {
           "type": "webview",

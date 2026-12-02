@@ -1,5 +1,6 @@
 // Imports 'vscode' module that contains VS Code extension API and reference it with the alias vscode in your code below
 import * as vscode from 'vscode';
+import { registerPrePush } from './prePush';
 import { execFile } from "child_process";
 import { registerFixDiff, showFix, fixedAwaitingSave } from "./fixDiff";
 
@@ -12,6 +13,9 @@ import { writeScanFindings } from './scanFindings';
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { ensureReportsFolder } from './reportsFolder';
 import { findPython } from './python';
+import { checkDynamicScan, type DynamicScanStatus } from './dynamicScanCheck';
+import { SCAN_SKIP_DIRS, includePathsFile, mergeOpengrep, mergeTrufflehog, scannableRelativePath } from './scanScope';
+import type { LastScan } from './scanFindings';
 const latestReportsByWorkspace = new Map<string, string>();
 
 // VS Code calls this method when the VibeCheck extension is activated
@@ -30,8 +34,37 @@ export function activate(context: vscode.ExtensionContext) {
 		vscode.commands.registerCommand('vibecheck.scan', () => provider.scan())
 	);
 
+	// Explorer: scan the clicked file, or every selected file.
+	context.subscriptions.push(
+		vscode.commands.registerCommand('vibecheck.scanFile', (uri?: vscode.Uri, uris?: vscode.Uri[]) => {
+			const active = vscode.window.activeTextEditor?.document.uri;
+			const targets = uris?.length ? uris : uri ? [uri] : active ? [active] : [];
+			void provider.scanUris(targets);
+		}),
+		vscode.window.onDidChangeActiveTextEditor(() => provider.postActiveFile())
+	);
+
 	// Registering the fix diff provider
 	registerFixDiff(context);
+	registerPrePush(context);
+
+	// Dynamic Scan availability: checked on activation and on events that can change it (no polling).
+	void provider.refreshDynamicStatus();
+	const dockerfileWatcher = vscode.workspace.createFileSystemWatcher('**/Dockerfile');
+	const refreshDynamic = () => void provider.refreshDynamicStatus();
+	context.subscriptions.push(
+		dockerfileWatcher,
+		dockerfileWatcher.onDidCreate(refreshDynamic),
+		dockerfileWatcher.onDidChange(refreshDynamic),
+		dockerfileWatcher.onDidDelete(refreshDynamic),
+		vscode.workspace.onDidChangeWorkspaceFolders(refreshDynamic),
+		vscode.workspace.onDidGrantWorkspaceTrust(refreshDynamic),
+		vscode.workspace.onDidChangeConfiguration(event => {
+			if (event.affectsConfiguration('vibecheck.usePrebuiltZap')) {
+				refreshDynamic();
+			}
+		})
+	);
 
 	// Saving a file with an accepted fix marks it fixed in the sidebar (no re-scan).
 	context.subscriptions.push(
@@ -143,6 +176,16 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 	// Used to trigger animation when fixing set to true
 	private fixing = false;
 
+	// Latest Dynamic Scan availability, and the check in progress (shared by overlapping callers).
+	private dynamicStatus?: DynamicScanStatus;
+	private dynamicCheck?: Promise<DynamicScanStatus>;
+
+	// True while a Dynamic Scan click is re-checking requirements, so a second click can't start another.
+	private dynamicStarting = false;
+
+	// What the last Opengrep/TruffleHog scan covered, for scan-findings.md.
+	private lastScan?: LastScan;
+
 	// Constructor for the VibeCheckSidebar class that takes an extensionUri parameter and assigns it to a private member variable
 	constructor(
 		private readonly extensionUri: vscode.Uri,
@@ -165,6 +208,13 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 			if (message.command === 'dynamicScan') {
 				void this.runDynamicScan();
 			}
+			if (message.command === 'scanCurrentFile') {
+				const active = vscode.window.activeTextEditor?.document.uri;
+				void this.scanUris(active ? [active] : []);
+			}
+			if (message.command === 'chooseFiles') {
+				void this.chooseFilesToScan();
+			}
 			// Fix button in the files list.
 			if (message.command === 'fix' && typeof message.file === 'string') {
 				void this.fixFromSidebar(message.file);
@@ -186,20 +236,23 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 						summary: this.latestSummary
 					});
 				}
+				this.postDynamicStatus();
+				this.postActiveFile();
 			}
 		});
 
-		webviewView.onDidDispose(() => {listener.dispose();});
+		const visibility = webviewView.onDidChangeVisibility(() => {
+			if (webviewView.visible) {
+				void this.refreshDynamicStatus();
+			}
+		});
+		void this.refreshDynamicStatus();
 
-		// Wordmark logo for webview
-		const logoUri = webviewView.webview.asWebviewUri(
-			vscode.Uri.joinPath(
-				this.extensionUri,
-				'media',
-				'vibecheck-wordmark.svg'
-			)
-		);
-		
+		webviewView.onDidDispose(() => {
+			listener.dispose();
+			visibility.dispose();
+		});
+
 		const webview = webviewView.webview;
 		const mediaUri = (...parts: string[]) => webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', ...parts)).toString();
 
@@ -523,10 +576,10 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 							-webkit-font-smoothing: none;
 							cursor: pointer;
 						}
-						.pixel-button:hover:not(:disabled) {
+						.pixel-button:hover:not(:disabled):not(.is-unavailable) {
 							--vc-face: #2F8A62;
 						}
-						.pixel-button:active:not(:disabled) {
+						.pixel-button:active:not(:disabled):not(.is-unavailable) {
 							transform: translateY(var(--px));
 						}
 						.pixel-button:focus-visible {
@@ -1068,11 +1121,11 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 							font-size: calc(8 * var(--bpx));
 							text-shadow: var(--bpx) var(--bpx) 0 #1B5A3F;
 						}
-						body.vscode-dark .run-button:hover:not(:disabled),
+						body.vscode-dark .run-button:hover:not(:disabled):not(.is-unavailable),
 						body.vscode-dark .fix-button:hover:not(:disabled) {
 							--key-face: #4BA36E;
 						}
-						body.vscode-dark .run-button:active:not(:disabled) {
+						body.vscode-dark .run-button:active:not(:disabled):not(.is-unavailable) {
 							--push: 2;
 							--lip: 1;
 							transform: none;
@@ -1097,7 +1150,217 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 							--push: 0;
 							--lip: 0;
 						}
-						body.vscode-dark .run-wrap:has(.run-button:hover:not(:disabled))::before {
+						/* RUN SCAN split button: the main part scans the whole project, the caret opens more scan options */
+						.run-split {
+							--vc-step: var(--px);
+							display: flex;
+							clip-path: polygon(
+								var(--vc-step) 0, calc(100% - var(--vc-step)) 0,
+								calc(100% - var(--vc-step)) var(--vc-step), 100% var(--vc-step),
+								100% calc(100% - var(--vc-step)), calc(100% - var(--vc-step)) calc(100% - var(--vc-step)),
+								calc(100% - var(--vc-step)) 100%, var(--vc-step) 100%,
+								var(--vc-step) calc(100% - var(--vc-step)), 0 calc(100% - var(--vc-step)),
+								0 var(--vc-step), var(--vc-step) var(--vc-step));
+						}
+						body.vscode-dark .run-split {
+							--vc-step: var(--bpx);
+						}
+						body .run-split .run-button {
+							clip-path: none;
+						}
+						body .run-split .run-main {
+							flex: 1 1 auto;
+							min-width: 0;
+							border-right: 0;
+						}
+						body.vscode-light .run-split .run-main {
+							box-shadow:
+								inset 0 calc(-1 * var(--px)) 0 #1B5A3F,
+								inset var(--px) var(--px) 0 #47AC73;
+						}
+						body .run-split .run-caret {
+							flex: none;
+							width: calc(12 * var(--bpx));
+							padding-left: 0;
+							padding-right: 0;
+							border-left: var(--bpx) solid #1B5A3F;
+						}
+						body .run-split:has(.is-scanning) .run-caret:disabled {
+							--vc-face: #1B5A3F;
+							--key-face: #2F6E4A;
+							--push: 2;
+							--lip: 1;
+							opacity: 1;
+							box-shadow: none;
+							cursor: progress;
+						}
+						.caret-icon {
+							display: block;
+							width: calc(5em / 8);
+							height: calc(3em / 8);
+							margin: 0 auto;
+						}
+
+						/* Scan options menu: a small pixel panel under the split button */
+						.scan-menu-pop {
+							position: absolute;
+							top: calc(100% + 2 * var(--bpx));
+							right: 0;
+							z-index: 6;
+							width: max-content;
+						}
+						.scan-menu-pop[hidden] {
+							display: none;
+						}
+						.pixel-menu {
+							--menu-fill: #FFF3DE;
+							--menu-line: #291009;
+							--menu-hover: #F4D5AC;
+							--menu-text: #291009;
+							--menu-muted: #8A7465;
+							display: flex;
+							flex-direction: column;
+							padding: var(--bpx);
+							border: var(--bpx) solid var(--menu-line);
+							background: var(--menu-fill);
+							box-shadow: var(--bpx) var(--bpx) 0 color-mix(in srgb, var(--menu-line) 35%, transparent);
+						}
+						body.vscode-dark .pixel-menu {
+							--menu-fill: #141C3D;
+							--menu-line: #8FD3F4;
+							--menu-hover: #24346A;
+							--menu-text: #E8F4FF;
+							--menu-muted: #7F93B5;
+							box-shadow: var(--bpx) var(--bpx) 0 #05081A;
+						}
+						.menu-item {
+							display: block;
+							width: 100%;
+							padding: 6px 12px;
+							border: 0;
+							background: none;
+							color: var(--menu-text);
+							font-family: var(--vscode-font-family);
+							font-size: 13px;
+							line-height: 1.4;
+							text-align: left;
+							white-space: nowrap;
+							cursor: pointer;
+						}
+						.menu-item:hover:not([aria-disabled="true"]),
+						.menu-item:focus-visible {
+							background: var(--menu-hover);
+							outline: none;
+						}
+						.menu-item:focus-visible {
+							box-shadow: inset 0 0 0 1px var(--menu-line);
+						}
+						.menu-item[aria-disabled="true"] {
+							color: var(--menu-muted);
+							cursor: not-allowed;
+						}
+						.pixel-tip.menu-tip {
+							left: auto;
+							right: 0;
+							width: max-content;
+							max-width: 230px;
+							transform: none;
+						}
+						.scan-menu-pop:has(.menu-item[aria-disabled="true"]:hover) .menu-tip,
+						.scan-menu-pop:has(.menu-item[aria-disabled="true"]:focus-visible) .menu-tip {
+							display: block;
+						}
+
+						/* Dynamic Scan unavailable: flat, desaturated version of the button's own green, with a lock icon */
+						.run-button.is-unavailable {
+							--vc-face: #B9CDBE;
+							box-shadow: none;
+							color: #45574C;
+							text-shadow: none;
+							cursor: not-allowed;
+						}
+						body.vscode-dark .run-button.is-unavailable {
+							--key-face: #3E5A47;
+							--key-hi: transparent;
+							--push: 0;
+							--lip: 0;
+							color: #B3D2BE;
+							text-shadow: none;
+						}
+						.lock-icon {
+							width: calc(5em / 8);
+							height: calc(5em / 8);
+							margin-right: calc(3em / 8);
+							vertical-align: baseline;
+						}
+						.lock-icon[hidden] {
+							display: none;
+						}
+
+						/* Pixel tooltip below Dynamic Scan, shown on hover or keyboard focus while it is unavailable */
+						.pixel-tip {
+							--tip-fill: #FFF3DE;
+							--tip-line: #291009;
+							position: absolute;
+							left: 50%;
+							top: calc(100% + 5 * var(--bpx));
+							z-index: 5;
+							display: none;
+							box-sizing: border-box;
+							width: max-content;
+							max-width: 100%;
+							padding: 4px 8px;
+							border: var(--bpx) solid var(--tip-line);
+							background: var(--tip-fill);
+							color: #291009;
+							font-family: var(--vscode-font-family);
+							font-size: 12px;
+							line-height: 1.4;
+							text-align: center;
+							transform: translateX(-50%);
+							pointer-events: none;
+						}
+						body.vscode-dark .pixel-tip {
+							--tip-fill: #141C3D;
+							--tip-line: #8FD3F4;
+							color: #E8F4FF;
+						}
+						.pixel-tip::before,
+						.pixel-tip::after {
+							content: '';
+							position: absolute;
+							bottom: 100%;
+							left: 50%;
+							transform: scaleY(-1);
+						}
+						.pixel-tip::before {
+							width: calc(7 * var(--bpx));
+							height: calc(4 * var(--bpx));
+							margin-left: calc(-3.5 * var(--bpx));
+							background: var(--tip-line);
+							clip-path: polygon(
+								0 0, 100% 0, 100% 25%, calc(100% - var(--bpx)) 25%, calc(100% - var(--bpx)) 50%,
+								calc(100% - 2 * var(--bpx)) 50%, calc(100% - 2 * var(--bpx)) 75%, calc(100% - 3 * var(--bpx)) 75%,
+								calc(100% - 3 * var(--bpx)) 100%, calc(3 * var(--bpx)) 100%, calc(3 * var(--bpx)) 75%,
+								calc(2 * var(--bpx)) 75%, calc(2 * var(--bpx)) 50%, var(--bpx) 50%, var(--bpx) 25%, 0 25%);
+						}
+						.pixel-tip::after {
+							width: calc(5 * var(--bpx));
+							height: calc(3 * var(--bpx));
+							margin-left: calc(-2.5 * var(--bpx));
+							background: var(--tip-fill);
+							clip-path: polygon(
+								0 0, 100% 0, 100% calc(100% / 3), calc(100% - var(--bpx)) calc(100% / 3),
+								calc(100% - var(--bpx)) calc(200% / 3), calc(100% - 2 * var(--bpx)) calc(200% / 3),
+								calc(100% - 2 * var(--bpx)) 100%, calc(2 * var(--bpx)) 100%, calc(2 * var(--bpx)) calc(200% / 3),
+								var(--bpx) calc(200% / 3), var(--bpx) calc(100% / 3), 0 calc(100% / 3));
+						}
+						.run-wrap:has(.run-button.is-unavailable:hover) .pixel-tip,
+						.run-wrap:has(.run-button.is-unavailable:focus-visible) .pixel-tip {
+							display: block;
+						}
+
+						body.vscode-dark .run-wrap:has(.run-button:hover:not(:disabled):not(.is-unavailable))::before {
 							content: '';
 							position: absolute;
 							inset: calc(-1 * var(--bpx));
@@ -1243,8 +1506,8 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 						<p class="intro">Find security issues and vulnerabilities in your codebase, then review suggested fixes.</p>
 
 						<div class="actions-wrap"><div class="actions">
-							<span class="run-wrap"><button id="scan-button" class="pixel-button run-button">Run scan</button></span>
-							<span class="run-wrap"><button id="dynamic-scan-button" class="pixel-button run-button">Dynamic Scan</button></span>
+							<span class="run-wrap run-split-wrap"><span class="run-split"><button id="scan-button" class="pixel-button run-button run-main">Run scan</button><button id="scan-menu-button" class="pixel-button run-button run-caret" aria-haspopup="menu" aria-expanded="false" aria-controls="scan-menu" aria-label="More scan options"><svg class="caret-icon" viewBox="0 0 5 3" shape-rendering="crispEdges" aria-hidden="true"><rect x="0" y="0" width="5" height="1" fill="currentColor"/><rect x="1" y="1" width="3" height="1" fill="currentColor"/><rect x="2" y="2" width="1" height="1" fill="currentColor"/></svg></button></span><span id="scan-menu-pop" class="scan-menu-pop" hidden><span id="scan-menu" class="pixel-menu" role="menu" aria-label="Scan options"><button type="button" class="menu-item" role="menuitem" tabindex="-1" data-action="project">Scan whole project</button><button type="button" class="menu-item" role="menuitem" tabindex="-1" data-action="current" aria-disabled="true" aria-describedby="scan-current-tip">Scan current file</button><button type="button" class="menu-item" role="menuitem" tabindex="-1" data-action="choose">Choose files...</button></span><span id="scan-current-tip" class="pixel-tip menu-tip" role="tooltip">Open a .py, .js, .jsx, .ts, .tsx or .env file to scan it</span></span></span>
+							<span class="run-wrap"><button id="dynamic-scan-button" class="pixel-button run-button is-unavailable" aria-disabled="true" aria-describedby="dynamic-scan-tip"><svg class="lock-icon" viewBox="0 0 5 5" shape-rendering="crispEdges" aria-hidden="true" hidden><rect x="1" y="0" width="3" height="1" fill="currentColor"/><rect x="0" y="1" width="1" height="1" fill="currentColor"/><rect x="4" y="1" width="1" height="1" fill="currentColor"/><rect x="0" y="2" width="5" height="1" fill="currentColor"/><rect x="0" y="3" width="2" height="1" fill="currentColor"/><rect x="3" y="3" width="2" height="1" fill="currentColor"/><rect x="0" y="4" width="5" height="1" fill="currentColor"/></svg>Dynamic Scan</button><span id="dynamic-scan-tip" class="pixel-tip" role="tooltip">Checking Docker...</span></span>
 						</div></div>
 
 						<!-- Show scanning progress beneath the Run scan button. -->
@@ -1268,6 +1531,7 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 									<p class="bar-label">Total findings</p>
 									<div id="findings-strip" class="health-bar" aria-label="Findings by issue type"></div>
 								</div>
+								<p id="last-scan" class="fixed-note" hidden></p>
 							</section>
 
 							<!-- Files. Hidden until there are files to show. -->
@@ -1289,7 +1553,28 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 						const scanButton = document.getElementById('scan-button');
 						const dynamicScanButton = document.getElementById('dynamic-scan-button');
 
+						const dynamicScanTip = document.getElementById('dynamic-scan-tip');
+						const dynamicLock = dynamicScanButton.querySelector('.lock-icon');
+
+						// Dynamic Scan stays in the unavailable style until the first Docker check reports back.
+						function applyDynamicStatus(checked, available, reason) {
+							const unavailable = !checked || !available;
+							dynamicScanButton.classList.toggle('is-unavailable', unavailable);
+							dynamicLock.toggleAttribute('hidden', !checked || available);
+							dynamicScanTip.textContent = checked ? reason : 'Checking Docker...';
+							if (unavailable) {
+								dynamicScanButton.setAttribute('aria-disabled', 'true');
+								dynamicScanButton.setAttribute('aria-describedby', 'dynamic-scan-tip');
+							} else {
+								dynamicScanButton.removeAttribute('aria-disabled');
+								dynamicScanButton.removeAttribute('aria-describedby');
+							}
+						}
+
 						dynamicScanButton.addEventListener('click', () => {
+							if (dynamicScanButton.getAttribute('aria-disabled') === 'true') {
+								return;
+							}
 							vscode.postMessage({ command: 'dynamicScan' });
 						});
 
@@ -1334,6 +1619,10 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 							scanButton.disabled = busy;
 							scanButton.classList.toggle('is-scanning', scanIsRunning);
 							dynamicScanButton.disabled = busy;
+							scanMenuButton.disabled = busy;
+							if (busy) {
+								closeScanMenu(false);
+							}
 							scanButton.textContent = scanIsRunning
 								? 'Scanning…'
 								: 'Run scan';
@@ -1728,6 +2017,93 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 							vscode.postMessage({ command: 'scan' });
 						});
 
+						// Scan options menu on the RUN SCAN caret.
+						const scanMenuButton = document.getElementById('scan-menu-button');
+						const scanMenuPop = document.getElementById('scan-menu-pop');
+						const scanMenu = document.getElementById('scan-menu');
+						const scanMenuItems = Array.from(scanMenu.querySelectorAll('.menu-item'));
+						const currentFileItem = scanMenu.querySelector('[data-action="current"]');
+
+						function openScanMenu(focusIndex) {
+							if (scanMenuButton.disabled) {
+								return;
+							}
+							scanMenuPop.hidden = false;
+							scanMenuButton.setAttribute('aria-expanded', 'true');
+							scanMenuItems[focusIndex].focus();
+						}
+
+						function closeScanMenu(returnFocus) {
+							if (scanMenuPop.hidden) {
+								return;
+							}
+							scanMenuPop.hidden = true;
+							scanMenuButton.setAttribute('aria-expanded', 'false');
+							if (returnFocus) {
+								scanMenuButton.focus();
+							}
+						}
+
+						scanMenuButton.addEventListener('click', () => {
+							if (scanMenuPop.hidden) {
+								openScanMenu(0);
+							} else {
+								closeScanMenu(false);
+							}
+						});
+						scanMenuButton.addEventListener('keydown', event => {
+							if (event.key === 'ArrowDown') {
+								event.preventDefault();
+								openScanMenu(0);
+							} else if (event.key === 'ArrowUp') {
+								event.preventDefault();
+								openScanMenu(scanMenuItems.length - 1);
+							} else if (event.key === 'Escape') {
+								closeScanMenu(true);
+							}
+						});
+						scanMenu.addEventListener('keydown', event => {
+							const index = scanMenuItems.indexOf(document.activeElement);
+							const count = scanMenuItems.length;
+							const moves = { ArrowDown: index + 1, ArrowUp: index - 1 + count, Home: 0, End: count - 1 };
+							if (event.key in moves) {
+								event.preventDefault();
+								scanMenuItems[moves[event.key] % count].focus();
+							} else if (event.key === 'Escape') {
+								event.preventDefault();
+								closeScanMenu(true);
+							} else if (event.key === 'Tab') {
+								closeScanMenu(false);
+							}
+						});
+						scanMenuItems.forEach(item => {
+							item.addEventListener('click', () => {
+								if (item.getAttribute('aria-disabled') === 'true') {
+									return;
+								}
+								closeScanMenu(true);
+								const commands = { project: 'scan', current: 'scanCurrentFile', choose: 'chooseFiles' };
+								vscode.postMessage({ command: commands[item.dataset.action] });
+							});
+						});
+						document.addEventListener('pointerdown', event => {
+							if (!event.target.closest('.run-split-wrap')) {
+								closeScanMenu(false);
+							}
+						});
+						window.addEventListener('blur', () => closeScanMenu(false));
+
+						// "Scan current file" works only while a supported project file is open.
+						function applyActiveFile(file) {
+							if (file) {
+								currentFileItem.removeAttribute('aria-disabled');
+								currentFileItem.removeAttribute('aria-describedby');
+							} else {
+								currentFileItem.setAttribute('aria-disabled', 'true');
+								currentFileItem.setAttribute('aria-describedby', 'scan-current-tip');
+							}
+						}
+
 						// Adding a message listener to receive scan results from the extension and update the webview with the findings summary.
 						window.addEventListener('message', event => {
 							const message = event.data;
@@ -1742,6 +2118,16 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 								}
 
 								applyBusyState();
+								return;
+							}
+
+							if (message.type === 'activeFile') {
+								applyActiveFile(message.file);
+								return;
+							}
+
+							if (message.type === 'dockerStatus') {
+								applyDynamicStatus(true, Boolean(message.available), String(message.reason || ''));
 								return;
 							}
 
@@ -1779,6 +2165,13 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 
 							scanResults.hidden = false;
 							list.replaceChildren();
+
+							const scannedFiles = message.summary.scannedFiles;
+							const lastScan = document.getElementById('last-scan');
+							lastScan.hidden = false;
+							lastScan.textContent = Array.isArray(scannedFiles)
+								? 'Last scan: ' + scannedFiles.length + (scannedFiles.length === 1 ? ' file' : ' files')
+								: 'Last scan: whole project';
 
 							document.getElementById('all-clear').hidden = hasFindings;
 							document.getElementById('strip-section').hidden = !hasFindings;
@@ -1933,6 +2326,7 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 		try {
 			const summary = await loadReports(reportFolder, this.fixedSinceScan);
 			summary.fixedSinceScan = this.fixedSinceScan.size;
+			summary.scannedFiles = this.latestSummary.scannedFiles;
 			this.latestSummary = summary;
 			this.view?.webview.postMessage({
 				type: 'scanResults',
@@ -1940,14 +2334,118 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 			});
 			await writeScanFindings(await ensureReportsFolder(projectRoot), projectRoot, reportFolder, {
 				openPreview: false,
-				skipFiles: this.fixedSinceScan
+				skipFiles: this.fixedSinceScan,
+				lastScan: this.lastScan
 			});
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
 			vscode.window.showWarningMessage(`Fix saved, but the findings couldn't be updated: ${message}`);
 		}
 	}
+	// Scans the given files, keeping only the ones Vibe Check can scan inside the open project.
+	public async scanUris(uris: readonly vscode.Uri[]): Promise<void> {
+		const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+		if (!root) {
+			vscode.window.showErrorMessage('No workspace folder is open. Please open a folder and try again.');
+			return;
+		}
+		const files = [...new Set(uris
+			.filter(uri => uri.scheme === 'file')
+			.map(uri => scannableRelativePath(root, uri.fsPath))
+			.filter((file): file is string => file !== undefined))];
+		if (files.length === 0) {
+			vscode.window.showWarningMessage('Vibe Check can scan .py, .js, .jsx, .ts, .tsx and .env files inside the open project.');
+			return;
+		}
+		await this.scan(files.sort());
+	}
+
+	// Lets the user pick supported files from the project, then scans them.
+	public async chooseFilesToScan(): Promise<void> {
+		const folder = vscode.workspace.workspaceFolders?.[0];
+		if (!folder) {
+			vscode.window.showErrorMessage('No workspace folder is open. Please open a folder and try again.');
+			return;
+		}
+		const exclude = `**/{${SCAN_SKIP_DIRS.join(',')}}/**`;
+		const found = [
+			...await vscode.workspace.findFiles(new vscode.RelativePattern(folder, '**/*.{py,js,jsx,ts,tsx}'), exclude),
+			...await vscode.workspace.findFiles(new vscode.RelativePattern(folder, '**/.env*'), exclude),
+		];
+		const files = [...new Set(found
+			.map(uri => scannableRelativePath(folder.uri.fsPath, uri.fsPath))
+			.filter((file): file is string => file !== undefined))].sort();
+		if (files.length === 0) {
+			vscode.window.showInformationMessage('No .py, .js, .jsx, .ts, .tsx or .env files found in this project.');
+			return;
+		}
+		const active = vscode.window.activeTextEditor?.document.uri;
+		const activeFile = active?.scheme === 'file' ? scannableRelativePath(folder.uri.fsPath, active.fsPath) : undefined;
+		const picked = await vscode.window.showQuickPick(
+			files.map(file => ({ label: file, picked: file === activeFile })),
+			{ canPickMany: true, title: 'Vibe Check: Scan files', placeHolder: 'Choose files to scan (type to search)' }
+		);
+		if (picked?.length) {
+			await this.scan(picked.map(item => item.label));
+		}
+	}
+
+	// Tells the sidebar whether "Scan current file" can be used.
+	public postActiveFile(): void {
+		const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+		const active = vscode.window.activeTextEditor?.document.uri;
+		const file = root && active?.scheme === 'file' ? scannableRelativePath(root, active.fsPath) : undefined;
+		void this.view?.webview.postMessage({ type: 'activeFile', file: file ?? null });
+	}
+
+	private get runnerRoot(): string {
+		return this.extensionMode === vscode.ExtensionMode.Development
+			? path.resolve(this.extensionUri.fsPath, '..', '..')
+			: path.join(this.extensionUri.fsPath, 'runtime');
+	}
+
+	public refreshDynamicStatus(): Promise<DynamicScanStatus> {
+		if (!this.dynamicCheck) {
+			this.dynamicCheck = checkDynamicScan(this.runnerRoot)
+				.then(status => {
+					this.dynamicStatus = status;
+					this.postDynamicStatus();
+					return status;
+				})
+				.finally(() => {
+					this.dynamicCheck = undefined;
+				});
+		}
+		return this.dynamicCheck;
+	}
+
+	private postDynamicStatus(): void {
+		if (this.view && this.dynamicStatus) {
+			void this.view.webview.postMessage({
+				type: 'dockerStatus',
+				available: this.dynamicStatus.available,
+				reason: this.dynamicStatus.reason
+			});
+		}
+	}
+
 	private async runDynamicScan(): Promise<void> {
+	if (this.scanning || this.dynamicStarting) {
+		return;
+	}
+
+	// Re-check right before starting, since Docker may have stopped since the sidebar last checked.
+	this.dynamicStarting = true;
+	let status: DynamicScanStatus;
+	try {
+		status = await this.refreshDynamicStatus();
+	} finally {
+		this.dynamicStarting = false;
+	}
+	if (!status.available) {
+		vscode.window.showWarningMessage(status.fix);
+		return;
+	}
 	if (this.scanning) {
 		return;
 	}
@@ -1958,9 +2456,7 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 		return;
 	}
 
-	const runnerRoot = this.extensionMode === vscode.ExtensionMode.Development
-		? path.resolve(this.extensionUri.fsPath, '..', '..')
-		: path.join(this.extensionUri.fsPath, 'runtime');
+	const runnerRoot = this.runnerRoot;
 	const runner = path.join(runnerRoot, 'extension', 'zap', 'zap_runner.py');
 	this.setScanning(true);
 	try {
@@ -1995,11 +2491,16 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 	}
 }
 	// Creating Scan function to connect with opengrep and trufflehog runner.py files to scan the codebase for vulnerabilities.
-	public async scan() {
+	// files: project-relative paths to scan on their own; without it the whole project is scanned.
+	public async scan(files?: string[]) {
 		// Preliminary check to ensure that a workspace folder is open.
 		const folders = vscode.workspace.workspaceFolders;
 		if (!folders || folders.length === 0) {
 			vscode.window.showErrorMessage('No workspace folder is open. Please open a folder and try again.');
+			return;
+		}
+		if (files && (files.length === 0 || files.some(file => scannableRelativePath(folders[0].uri.fsPath, path.join(folders[0].uri.fsPath, file)) !== file))) {
+			vscode.window.showErrorMessage('Vibe Check can only scan .py, .js, .jsx, .ts, .tsx and .env files inside the open project.');
 			return;
 		}
 
@@ -2031,6 +2532,9 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 			dockerReportPath = mkdtempSync(
 				path.join(realpathSync(os.tmpdir()), 'vibecheck-scan-')
 			);
+			if (files) {
+				writeFileSync(path.join(dockerReportPath, 'include-paths.txt'), includePathsFile('/workspace', files), 'utf8');
+			}
 		} catch (error) {
 			vscode.window.showErrorMessage(`Could not create scan report folder: ${error}`);
 			this.setScanning(false);
@@ -2061,6 +2565,7 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 			'timeout', '--kill-after=10s', '5m',
 			'python', 'extension/opengrep/runner.py',
 			containerWorkspace, '--out', '/reports',
+			...(files ? ['--files', ...files] : []),
 		]);
 
 		const trufflehogScanner = spawn('docker', [
@@ -2068,6 +2573,7 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 			'timeout', '--kill-after=10s', '5m',
 			'python', 'extension/trufflehog/trufflehog_runner.py',
 			containerWorkspace, '--output', '/reports', '--no-verification',
+			...(files ? ['--include-paths', '/reports/include-paths.txt'] : []),
 		]);
 		// Log the output of the runners to the debug console.
 		opengrepScanner.stdout.on('data', data => {
@@ -2113,6 +2619,7 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 					vscode.window.showErrorMessage('Scan failed. Both Opengrep and TruffleHog must complete successfully.');
 					return;
 				}
+				const reports = new Map<string, Record<string, unknown> & { findings: Record<string, unknown>[] }>();
 				for (const name of ['findings.json', 'trufflehog_report.json']) {
 					const report = JSON.parse(readFileSync(path.join(dockerReportPath, name), 'utf8'));
 
@@ -2141,7 +2648,18 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 
 						finding.file = relativePath;
 					}
+					reports.set(name, report);
+				}
 
+				// A scan of chosen files keeps the previous findings for every other file.
+				const previousFolder = files ? latestReportsByWorkspace.get(path.resolve(targetPath)) : undefined;
+				if (files && previousFolder) {
+					const scanned = new Set(files);
+					const previous = (name: string) => JSON.parse(readFileSync(path.join(previousFolder, name), 'utf8'));
+					reports.set('findings.json', mergeOpengrep(previous('findings.json'), reports.get('findings.json')!, scanned));
+					reports.set('trufflehog_report.json', mergeTrufflehog(previous('trufflehog_report.json'), reports.get('trufflehog_report.json')!, scanned));
+				}
+				for (const [name, report] of reports) {
 					writeFileSync(path.join(outputPath, name), JSON.stringify(report, null, 2), {
 						encoding: 'utf8',
 						flag: 'wx',
@@ -2149,9 +2667,19 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 					});
 				}
 
-				const summary = await loadReports(outputPath);
+				// Re-scanned files are no longer just "fixed since last scan"; a whole-project scan clears every mark.
+				if (files) {
+					files.forEach(file => this.fixedSinceScan.delete(file));
+				} else {
+					this.fixedSinceScan.clear();
+				}
+				this.lastScan = { files, keptPrevious: Boolean(previousFolder) };
+				const summary = await loadReports(outputPath, this.fixedSinceScan);
+				if (this.fixedSinceScan.size > 0) {
+					summary.fixedSinceScan = this.fixedSinceScan.size;
+				}
+				summary.scannedFiles = files;
 				latestReportsByWorkspace.set(path.resolve(targetPath), outputPath);
-				this.fixedSinceScan.clear();
 				// Saves the scan results so they can be shown again later.
 				this.latestSummary = summary;
 
@@ -2163,7 +2691,11 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 
 				console.log('Combined scan results:', JSON.stringify(summary, null, 2));
 				try {
-					await writeScanFindings(outputPath, targetPath);
+					await writeScanFindings(outputPath, targetPath, outputPath, {
+						openPreview: true,
+						skipFiles: this.fixedSinceScan,
+						lastScan: this.lastScan
+					});
 				} catch (error) {
 					const message = error instanceof Error ? error.message : String(error);
 					vscode.window.showWarningMessage(`Scan finished, but the findings file couldn't be written: ${message}`);
