@@ -11,7 +11,8 @@ export interface FileSummary {path: string; count: number;}
 
 // Summarized findings including total number of findings, categories, and files.
 // fixedSinceScan: files with an accepted, saved fix that were left out since the last scan.
-export interface ScanSummary {totalFindings: number; categories: FindingCategory[]; files: FileSummary[]; fixedSinceScan?: number;}
+// scannedFiles: the files the last scan covered; absent when it covered the whole project.
+export interface ScanSummary {totalFindings: number; categories: FindingCategory[]; files: FileSummary[]; fixedSinceScan?: number; scannedFiles?: string[];}
 
 // Path of a finding relative to the scanned folder, so the same file matches across both reports.
 function relativeFindingPath(file: unknown): string {

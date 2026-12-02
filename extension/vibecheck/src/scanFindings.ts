@@ -10,6 +10,12 @@ const FINDINGS_FILE = 'scan-findings.md';
 
 
 
+// What the last scan covered: chosen files (keptPrevious when other files' findings came from an earlier scan), or the whole project.
+export interface LastScan {
+	files?: readonly string[];
+	keptPrevious: boolean;
+}
+
 interface FindingLine {
 	line: number;
 	text: string;
@@ -20,7 +26,7 @@ export async function writeScanFindings(
 	reportFolder: string,
 	projectRoot: string,
 	normalReportFolder = reportFolder,
-	options: { openPreview: boolean; skipFiles?: ReadonlySet<string> } = { openPreview: true },
+	options: { openPreview: boolean; skipFiles?: ReadonlySet<string>; lastScan?: LastScan } = { openPreview: true },
 ): Promise<void> {
 	const byFile = new Map<string, FindingLine[]>();
 	const skipFiles = options.skipFiles ?? new Set<string>();
@@ -62,6 +68,15 @@ export async function writeScanFindings(
 	const scannedAt = new Date().toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }).replace(', ', ' at ');
 
 	const lines = ['# Vibe Check Findings', ''];
+
+	if (options.lastScan?.files) {
+		const scanned = options.lastScan.files.join(', ');
+		lines.push(options.lastScan.keptPrevious
+			? `Last scan: ${scanned}. Findings for other files are from the previous scan.`
+			: `Last scan: ${scanned}. Only these files were scanned.`, '');
+	} else if (options.lastScan) {
+		lines.push('Last scan: whole project.', '');
+	}
 
 	if (skipFiles.size > 0) {
 		lines.push(`Fixed since this scan (not re-scanned yet): ${[...skipFiles].sort().join(', ')}. Run a scan to confirm.`, '');
