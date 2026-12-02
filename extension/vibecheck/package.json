@@ -25,6 +25,10 @@
     },
     "commands": [
       {
+        "command": "vibecheck.enablePrePush",
+        "title": "VibeCheck: Enable Scan Prompt Before GitHub Push"
+      },
+      {
         "command": "vibecheck.scan",
         "title": "VibeCheck: Scan codebase"
       },
@@ -50,6 +54,9 @@
       }
     ],
     "menus": {
+      "scm/title": [
+        { "command": "vibecheck.enablePrePush", "when": "scmProvider == git && isWorkspaceTrusted && !vibecheck.pushPromptEnabled" }
+      ],
       "editor/title": [
         {
           "command": "vibecheck.acceptFix",
@@ -75,7 +82,10 @@
         }
       ]
     },
-    "views": { 
+    "views": {
+      "scm": [
+        { "type": "webview", "id": "vibecheck.prePush", "name": "VibeCheck", "when": "isWorkspaceTrusted && workspaceFolderCount > 0", "visibility": "visible" }
+      ],
       "vibecheck": [
         {
           "type": "webview",
