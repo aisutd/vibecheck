@@ -32,16 +32,16 @@
         "command": "vibecheck.acceptFix",
         "title": "VibeCheck: Accept fix",
         "icon": {
-          "light": "media/accept-pixel.svg",
-          "dark": "media/accept-pixel.svg"
+          "light": "media/accept-px.svg",
+          "dark": "media/accept-px.svg"
         }
       },
       {
         "command": "vibecheck.rejectFix",
         "title": "VibeCheck: Reject fix",
         "icon": {
-          "light": "media/reject-pixel.svg",
-          "dark": "media/reject-pixel.svg"
+          "light": "media/reject-px.svg",
+          "dark": "media/reject-px.svg"
         }
       },
       {
@@ -63,6 +63,9 @@
         }
       ]
     },
+    "markdown.previewStyles": [
+      "./media/markdown-preview.css"
+    ],
     "viewsContainers": {
       "activitybar": [
         {

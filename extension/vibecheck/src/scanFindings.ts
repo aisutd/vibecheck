@@ -4,6 +4,7 @@ import * as vscode from 'vscode';
 import * as path from 'node:path';
 import { writeFile } from 'node:fs/promises';
 import { isObject, readFindings, firstSentence } from './fixSummary';
+import { showReportPreview } from './markdownPreview';
 
 const FINDINGS_FILE = 'scan-findings.md';
 
@@ -19,11 +20,13 @@ export async function writeScanFindings(
 	reportFolder: string,
 	projectRoot: string,
 	normalReportFolder = reportFolder,
+	options: { openPreview: boolean; skipFiles?: ReadonlySet<string> } = { openPreview: true },
 ): Promise<void> {
 	const byFile = new Map<string, FindingLine[]>();
+	const skipFiles = options.skipFiles ?? new Set<string>();
 
 	const add = (file: unknown, line: unknown, text: string) => {
-		if (typeof file !== 'string' || !file.trim()) {
+		if (typeof file !== 'string' || !file.trim() || skipFiles.has(file)) {
 			return;
 		}
 		const relativePath = file;
@@ -60,6 +63,10 @@ export async function writeScanFindings(
 
 	const lines = ['# Vibe Check Findings', ''];
 
+	if (skipFiles.size > 0) {
+		lines.push(`Fixed since this scan (not re-scanned yet): ${[...skipFiles].sort().join(', ')}. Run a scan to confirm.`, '');
+	}
+
 	if (total === 0) {
 		lines.push(`Scanned on ${scannedAt}`, '', 'No issues found in this project.', '');
 	} else {
@@ -77,5 +84,5 @@ export async function writeScanFindings(
 	}
 	const findingsPath = path.join(reportFolder, FINDINGS_FILE);
 	await writeFile(findingsPath, lines.join('\n'), { encoding: 'utf8', flag: 'wx' });
-	await vscode.commands.executeCommand('markdown.showPreviewToSide', vscode.Uri.file(findingsPath));
+	await showReportPreview(vscode.Uri.file(findingsPath), { openIfMissing: options.openPreview });
 }

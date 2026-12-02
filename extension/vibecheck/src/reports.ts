@@ -10,7 +10,30 @@ export interface FindingCategory {name: string; scanner: 'Opengrep' | 'TruffleHo
 export interface FileSummary {path: string; count: number;}
 
 // Summarized findings including total number of findings, categories, and files.
-export interface ScanSummary {totalFindings: number; categories: FindingCategory[]; files: FileSummary[];}
+// fixedSinceScan: files with an accepted, saved fix that were left out since the last scan.
+export interface ScanSummary {totalFindings: number; categories: FindingCategory[]; files: FileSummary[]; fixedSinceScan?: number;}
+
+// Path of a finding relative to the scanned folder, so the same file matches across both reports.
+function relativeFindingPath(file: unknown): string {
+	if (typeof file !== 'string' || !file.trim()) {
+		throw new Error('A finding is missing its file path.');
+	}
+
+	const containerRoot = '/workspace/';
+	const relativePath = file.startsWith(containerRoot)
+		? file.slice(containerRoot.length)
+		: file;
+
+	if (
+		path.posix.isAbsolute(relativePath) ||
+		path.win32.isAbsolute(relativePath) ||
+		relativePath.includes('\\') ||
+		relativePath.split('/').some(part => part === '' || part === '.' || part === '..')
+	) {
+		throw new Error('A finding has a path outside the scanned folder.');
+	}
+	return relativePath;
+}
 
 // Checking to see if a value is an object (not null and not an array).
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -18,7 +41,8 @@ function isObject(value: unknown): value is Record<string, unknown> {
 }
 
 // Main function to load and summarize the findings from both Opengrep and TruffleHog reports.
-export async function loadReports(folderPath: string): Promise<ScanSummary> {
+// Findings in skipFiles (relative paths) are left out of every count.
+export async function loadReports(folderPath: string, skipFiles: ReadonlySet<string> = new Set()): Promise<ScanSummary> {
 	
     // Reading both reports.
 	const [opengrepText, trufflehogText] = await Promise.all([
@@ -54,6 +78,7 @@ export async function loadReports(folderPath: string): Promise<ScanSummary> {
 
 	// Counting each Opengrep rule.
 	const ruleCounts = new Map<string, number>();
+	let keptOpengrep = 0;
 
     // Going through each finding in the Opengrep report and counting the occurrences of each rule ID.
 	for (const finding of opengrep.findings) {
@@ -61,8 +86,13 @@ export async function loadReports(folderPath: string): Promise<ScanSummary> {
 			throw new Error('An Opengrep finding has an invalid rule ID.');
 		}
 
+		if (skipFiles.has(relativeFindingPath(finding.file))) {
+			continue;
+		}
+
 		const ruleId = finding.rule_id;
 		ruleCounts.set(ruleId, (ruleCounts.get(ruleId) ?? 0) + 1);
+		keptOpengrep++;
 	}
 
     // Declaring an array to hold the categorized findings from both scanners.
@@ -83,7 +113,7 @@ export async function loadReports(folderPath: string): Promise<ScanSummary> {
 
 		secretCount += count;
 
-		if (count > 0) {
+		if (count > 0 && skipFiles.size === 0) {
 			categories.push({ name, scanner: 'TruffleHog', count });
 		}
 	}
@@ -97,28 +127,31 @@ export async function loadReports(folderPath: string): Promise<ScanSummary> {
 		throw new Error('TruffleHog report is missing its findings list.');
 	}
 
+	// With files left out, the detector totals can't be split by file, so count the remaining findings.
+	let keptSecrets = secretCount;
+	if (skipFiles.size > 0) {
+		const detectorCounts = new Map<string, number>();
+		keptSecrets = 0;
+		for (const finding of trufflehog.findings) {
+			if (!isObject(finding) || skipFiles.has(relativeFindingPath(finding.file))) {
+				continue;
+			}
+			const name = String(finding.detector ?? 'Unknown');
+			detectorCounts.set(name, (detectorCounts.get(name) ?? 0) + 1);
+			keptSecrets++;
+		}
+		for (const [name, count] of detectorCounts) {
+			categories.push({ name, scanner: 'TruffleHog', count });
+		}
+	}
+
 	const fileCounts = new Map<string, number>();
 
 	const countFile = (file: unknown) => {
-		if (typeof file !== 'string' || !file.trim()) {
-			throw new Error('A finding is missing its file path.');
+		const relativePath = relativeFindingPath(file);
+		if (!skipFiles.has(relativePath)) {
+			fileCounts.set(relativePath, (fileCounts.get(relativePath) ?? 0) + 1);
 		}
-
-		// Keeps paths relative to the scanned folder so the same file matches across both reports.
-		const containerRoot = '/workspace/';
-		const relativePath = file.startsWith(containerRoot)
-			? file.slice(containerRoot.length)
-			: file;
-
-		if (
-			path.posix.isAbsolute(relativePath) ||
-			path.win32.isAbsolute(relativePath) ||
-			relativePath.includes('\\') ||
-			relativePath.split('/').some(part => part === '' || part === '.' || part === '..')
-		) {
-			throw new Error('A finding has a path outside the scanned folder.');
-		}
-		fileCounts.set(relativePath, (fileCounts.get(relativePath) ?? 0) + 1);
 	};
 
 	for (const finding of opengrep.findings) {
@@ -142,7 +175,7 @@ export async function loadReports(folderPath: string): Promise<ScanSummary> {
 	categories.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
 
 	return {
-		totalFindings: opengrep.findings.length + secretCount,
+		totalFindings: keptOpengrep + keptSecrets,
 		categories,
 		files
 	};

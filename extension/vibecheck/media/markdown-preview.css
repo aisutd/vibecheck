@@ -1,0 +1,24 @@
+/* Readable text on the diff line backgrounds in markdown previews (summary.md). Backgrounds are left as VS Code sets them. */
+
+body.vscode-dark .hljs-addition {
+	color: #C5E478;
+}
+
+body.vscode-dark .hljs-deletion {
+	color: #FFB3B3;
+}
+
+body.vscode-light .hljs-addition {
+	color: #1F5A12;
+}
+
+body.vscode-light .hljs-deletion {
+	color: #9E1414;
+}
+
+body.vscode-high-contrast .hljs-addition,
+body.vscode-high-contrast .hljs-deletion,
+body.vscode-high-contrast-light .hljs-addition,
+body.vscode-high-contrast-light .hljs-deletion {
+	color: var(--vscode-editor-foreground);
+}
