@@ -12,6 +12,7 @@ import { writeScanFindings } from './scanFindings';
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { ensureReportsFolder } from './reportsFolder';
 import { findPython } from './python';
+import { checkDynamicScan, type DynamicScanStatus } from './dynamicScanCheck';
 const latestReportsByWorkspace = new Map<string, string>();
 
 // VS Code calls this method when the VibeCheck extension is activated
@@ -32,6 +33,24 @@ export function activate(context: vscode.ExtensionContext) {
 
 	// Registering the fix diff provider
 	registerFixDiff(context);
+
+	// Dynamic Scan availability: checked on activation and on events that can change it (no polling).
+	void provider.refreshDynamicStatus();
+	const dockerfileWatcher = vscode.workspace.createFileSystemWatcher('**/Dockerfile');
+	const refreshDynamic = () => void provider.refreshDynamicStatus();
+	context.subscriptions.push(
+		dockerfileWatcher,
+		dockerfileWatcher.onDidCreate(refreshDynamic),
+		dockerfileWatcher.onDidChange(refreshDynamic),
+		dockerfileWatcher.onDidDelete(refreshDynamic),
+		vscode.workspace.onDidChangeWorkspaceFolders(refreshDynamic),
+		vscode.workspace.onDidGrantWorkspaceTrust(refreshDynamic),
+		vscode.workspace.onDidChangeConfiguration(event => {
+			if (event.affectsConfiguration('vibecheck.usePrebuiltZap')) {
+				refreshDynamic();
+			}
+		})
+	);
 
 	// Saving a file with an accepted fix marks it fixed in the sidebar (no re-scan).
 	context.subscriptions.push(
@@ -143,6 +162,13 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 	// Used to trigger animation when fixing set to true
 	private fixing = false;
 
+	// Latest Dynamic Scan availability, and the check in progress (shared by overlapping callers).
+	private dynamicStatus?: DynamicScanStatus;
+	private dynamicCheck?: Promise<DynamicScanStatus>;
+
+	// True while a Dynamic Scan click is re-checking requirements, so a second click can't start another.
+	private dynamicStarting = false;
+
 	// Constructor for the VibeCheckSidebar class that takes an extensionUri parameter and assigns it to a private member variable
 	constructor(
 		private readonly extensionUri: vscode.Uri,
@@ -186,10 +212,21 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 						summary: this.latestSummary
 					});
 				}
+				this.postDynamicStatus();
 			}
 		});
 
-		webviewView.onDidDispose(() => {listener.dispose();});
+		const visibility = webviewView.onDidChangeVisibility(() => {
+			if (webviewView.visible) {
+				void this.refreshDynamicStatus();
+			}
+		});
+		void this.refreshDynamicStatus();
+
+		webviewView.onDidDispose(() => {
+			listener.dispose();
+			visibility.dispose();
+		});
 
 		// Wordmark logo for webview
 		const logoUri = webviewView.webview.asWebviewUri(
@@ -523,10 +560,10 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 							-webkit-font-smoothing: none;
 							cursor: pointer;
 						}
-						.pixel-button:hover:not(:disabled) {
+						.pixel-button:hover:not(:disabled):not(.is-unavailable) {
 							--vc-face: #2F8A62;
 						}
-						.pixel-button:active:not(:disabled) {
+						.pixel-button:active:not(:disabled):not(.is-unavailable) {
 							transform: translateY(var(--px));
 						}
 						.pixel-button:focus-visible {
@@ -1068,11 +1105,11 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 							font-size: calc(8 * var(--bpx));
 							text-shadow: var(--bpx) var(--bpx) 0 #1B5A3F;
 						}
-						body.vscode-dark .run-button:hover:not(:disabled),
+						body.vscode-dark .run-button:hover:not(:disabled):not(.is-unavailable),
 						body.vscode-dark .fix-button:hover:not(:disabled) {
 							--key-face: #4BA36E;
 						}
-						body.vscode-dark .run-button:active:not(:disabled) {
+						body.vscode-dark .run-button:active:not(:disabled):not(.is-unavailable) {
 							--push: 2;
 							--lip: 1;
 							transform: none;
@@ -1097,7 +1134,95 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 							--push: 0;
 							--lip: 0;
 						}
-						body.vscode-dark .run-wrap:has(.run-button:hover:not(:disabled))::before {
+						/* Dynamic Scan unavailable: flat desaturated key, muted text, lock icon */
+						.run-button.is-unavailable {
+							--vc-face: #C9D3DC;
+							box-shadow: none;
+							color: #6B7A89;
+							text-shadow: none;
+							cursor: not-allowed;
+						}
+						body.vscode-dark .run-button.is-unavailable {
+							--key-face: #3A4A5E;
+							--key-hi: transparent;
+							--push: 0;
+							--lip: 0;
+							color: #9FB0C3;
+							text-shadow: none;
+						}
+						.lock-icon {
+							width: calc(5em / 8);
+							height: calc(5em / 8);
+							margin-right: calc(3em / 8);
+							vertical-align: baseline;
+						}
+						.lock-icon[hidden] {
+							display: none;
+						}
+
+						/* Pixel tooltip above Dynamic Scan, shown on hover or keyboard focus while it is unavailable */
+						.pixel-tip {
+							--tip-fill: #FFF3DE;
+							--tip-line: #291009;
+							position: absolute;
+							left: 50%;
+							bottom: calc(100% + 5 * var(--bpx));
+							z-index: 5;
+							display: none;
+							box-sizing: border-box;
+							width: max-content;
+							max-width: 100%;
+							padding: 4px 8px;
+							border: var(--bpx) solid var(--tip-line);
+							background: var(--tip-fill);
+							color: #291009;
+							font-family: var(--vscode-font-family);
+							font-size: 12px;
+							line-height: 1.4;
+							text-align: center;
+							transform: translateX(-50%);
+							pointer-events: none;
+						}
+						body.vscode-dark .pixel-tip {
+							--tip-fill: #141C3D;
+							--tip-line: #8FD3F4;
+							color: #E8F4FF;
+						}
+						.pixel-tip::before,
+						.pixel-tip::after {
+							content: '';
+							position: absolute;
+							top: 100%;
+							left: 50%;
+						}
+						.pixel-tip::before {
+							width: calc(7 * var(--bpx));
+							height: calc(4 * var(--bpx));
+							margin-left: calc(-3.5 * var(--bpx));
+							background: var(--tip-line);
+							clip-path: polygon(
+								0 0, 100% 0, 100% 25%, calc(100% - var(--bpx)) 25%, calc(100% - var(--bpx)) 50%,
+								calc(100% - 2 * var(--bpx)) 50%, calc(100% - 2 * var(--bpx)) 75%, calc(100% - 3 * var(--bpx)) 75%,
+								calc(100% - 3 * var(--bpx)) 100%, calc(3 * var(--bpx)) 100%, calc(3 * var(--bpx)) 75%,
+								calc(2 * var(--bpx)) 75%, calc(2 * var(--bpx)) 50%, var(--bpx) 50%, var(--bpx) 25%, 0 25%);
+						}
+						.pixel-tip::after {
+							width: calc(5 * var(--bpx));
+							height: calc(3 * var(--bpx));
+							margin-left: calc(-2.5 * var(--bpx));
+							background: var(--tip-fill);
+							clip-path: polygon(
+								0 0, 100% 0, 100% calc(100% / 3), calc(100% - var(--bpx)) calc(100% / 3),
+								calc(100% - var(--bpx)) calc(200% / 3), calc(100% - 2 * var(--bpx)) calc(200% / 3),
+								calc(100% - 2 * var(--bpx)) 100%, calc(2 * var(--bpx)) 100%, calc(2 * var(--bpx)) calc(200% / 3),
+								var(--bpx) calc(200% / 3), var(--bpx) calc(100% / 3), 0 calc(100% / 3));
+						}
+						.run-wrap:has(.run-button.is-unavailable:hover) .pixel-tip,
+						.run-wrap:has(.run-button.is-unavailable:focus-visible) .pixel-tip {
+							display: block;
+						}
+
+						body.vscode-dark .run-wrap:has(.run-button:hover:not(:disabled):not(.is-unavailable))::before {
 							content: '';
 							position: absolute;
 							inset: calc(-1 * var(--bpx));
@@ -1244,7 +1369,7 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 
 						<div class="actions-wrap"><div class="actions">
 							<span class="run-wrap"><button id="scan-button" class="pixel-button run-button">Run scan</button></span>
-							<span class="run-wrap"><button id="dynamic-scan-button" class="pixel-button run-button">Dynamic Scan</button></span>
+							<span class="run-wrap"><button id="dynamic-scan-button" class="pixel-button run-button is-unavailable" aria-disabled="true" aria-describedby="dynamic-scan-tip"><svg class="lock-icon" viewBox="0 0 5 5" shape-rendering="crispEdges" aria-hidden="true" hidden><rect x="1" y="0" width="3" height="1" fill="currentColor"/><rect x="0" y="1" width="1" height="1" fill="currentColor"/><rect x="4" y="1" width="1" height="1" fill="currentColor"/><rect x="0" y="2" width="5" height="1" fill="currentColor"/><rect x="0" y="3" width="2" height="1" fill="currentColor"/><rect x="3" y="3" width="2" height="1" fill="currentColor"/><rect x="0" y="4" width="5" height="1" fill="currentColor"/></svg>Dynamic Scan</button><span id="dynamic-scan-tip" class="pixel-tip" role="tooltip">Checking Docker...</span></span>
 						</div></div>
 
 						<!-- Show scanning progress beneath the Run scan button. -->
@@ -1289,7 +1414,28 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 						const scanButton = document.getElementById('scan-button');
 						const dynamicScanButton = document.getElementById('dynamic-scan-button');
 
+						const dynamicScanTip = document.getElementById('dynamic-scan-tip');
+						const dynamicLock = dynamicScanButton.querySelector('.lock-icon');
+
+						// Dynamic Scan stays in the unavailable style until the first Docker check reports back.
+						function applyDynamicStatus(checked, available, reason) {
+							const unavailable = !checked || !available;
+							dynamicScanButton.classList.toggle('is-unavailable', unavailable);
+							dynamicLock.toggleAttribute('hidden', !checked || available);
+							dynamicScanTip.textContent = checked ? reason : 'Checking Docker...';
+							if (unavailable) {
+								dynamicScanButton.setAttribute('aria-disabled', 'true');
+								dynamicScanButton.setAttribute('aria-describedby', 'dynamic-scan-tip');
+							} else {
+								dynamicScanButton.removeAttribute('aria-disabled');
+								dynamicScanButton.removeAttribute('aria-describedby');
+							}
+						}
+
 						dynamicScanButton.addEventListener('click', () => {
+							if (dynamicScanButton.getAttribute('aria-disabled') === 'true') {
+								return;
+							}
 							vscode.postMessage({ command: 'dynamicScan' });
 						});
 
@@ -1745,6 +1891,11 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 								return;
 							}
 
+							if (message.type === 'dockerStatus') {
+								applyDynamicStatus(true, Boolean(message.available), String(message.reason || ''));
+								return;
+							}
+
 							// Showing scan loading bar and disable the buttons while scanning.
 							if (message.type === 'scanState') {
 								scanIsRunning = Boolean(message.scanning);
@@ -1947,7 +2098,54 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 			vscode.window.showWarningMessage(`Fix saved, but the findings couldn't be updated: ${message}`);
 		}
 	}
+	private get runnerRoot(): string {
+		return this.extensionMode === vscode.ExtensionMode.Development
+			? path.resolve(this.extensionUri.fsPath, '..', '..')
+			: path.join(this.extensionUri.fsPath, 'runtime');
+	}
+
+	public refreshDynamicStatus(): Promise<DynamicScanStatus> {
+		if (!this.dynamicCheck) {
+			this.dynamicCheck = checkDynamicScan(this.runnerRoot)
+				.then(status => {
+					this.dynamicStatus = status;
+					this.postDynamicStatus();
+					return status;
+				})
+				.finally(() => {
+					this.dynamicCheck = undefined;
+				});
+		}
+		return this.dynamicCheck;
+	}
+
+	private postDynamicStatus(): void {
+		if (this.view && this.dynamicStatus) {
+			void this.view.webview.postMessage({
+				type: 'dockerStatus',
+				available: this.dynamicStatus.available,
+				reason: this.dynamicStatus.reason
+			});
+		}
+	}
+
 	private async runDynamicScan(): Promise<void> {
+	if (this.scanning || this.dynamicStarting) {
+		return;
+	}
+
+	// Re-check right before starting, since Docker may have stopped since the sidebar last checked.
+	this.dynamicStarting = true;
+	let status: DynamicScanStatus;
+	try {
+		status = await this.refreshDynamicStatus();
+	} finally {
+		this.dynamicStarting = false;
+	}
+	if (!status.available) {
+		vscode.window.showWarningMessage(status.fix);
+		return;
+	}
 	if (this.scanning) {
 		return;
 	}
@@ -1958,9 +2156,7 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 		return;
 	}
 
-	const runnerRoot = this.extensionMode === vscode.ExtensionMode.Development
-		? path.resolve(this.extensionUri.fsPath, '..', '..')
-		: path.join(this.extensionUri.fsPath, 'runtime');
+	const runnerRoot = this.runnerRoot;
 	const runner = path.join(runnerRoot, 'extension', 'zap', 'zap_runner.py');
 	this.setScanning(true);
 	try {
