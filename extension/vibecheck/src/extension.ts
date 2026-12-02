@@ -464,6 +464,7 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 						}
 						.scene-dock.compact .scene {
 							width: calc(320px / 3);
+							transition: none;
 						}
 						@container (min-width: 380px) {
 							.scene-dock.compact .scene {width: 160px;}
@@ -544,20 +545,36 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 							cursor: progress;
 						}
 
+						/* Scan buttons: stacked full width; side by side once both labels fit at full size */
+						.actions-wrap {
+							container: actions / inline-size;
+							margin-top: 24px;
+						}
 						.actions {
-							display: flex;
-							flex-wrap: wrap;
-							justify-content: center;
-							gap: 0.75rem;
-							margin-top: 20px;
+							display: grid;
+							grid-template-columns: 1fr;
+							gap: 12px;
+						}
+						@container actions (min-width: 332px) {
+							.actions {grid-template-columns: 1fr 1fr;}
+						}
+						@container actions (min-width: 640px) and (max-width: 651px) {
+							body.vscode-dark .actions {grid-template-columns: 1fr;}
+						}
+						@container actions (min-width: 960px) and (max-width: 971px) {
+							body.vscode-dark .actions {grid-template-columns: 1fr;}
 						}
 						.run-wrap {
 							position: relative;
 							display: block;
-							flex: 1 1 10rem;
 							min-width: 0;
-							max-width: 15rem;
 							margin: 0;
+						}
+						.run-button,
+						.fix-button {
+							letter-spacing: 0;
+							white-space: nowrap;
+							text-shadow: calc(1em / 8) calc(1em / 8) 0 #1B5A3F;
 						}
 						.run-wrap:has(.run-button:focus-visible),
 						#files-list li:has(.fix-button:focus-visible) {
@@ -572,55 +589,44 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 						}
 						/* FIX: same look as RUN SCAN, sized for the file cards */
 						.fix-button {
-							width: calc(26 * var(--bpx));
+							width: calc(22 * var(--bpx));
 							height: calc(13 * var(--bpx));
+							padding: 0 calc(2 * var(--bpx)) calc(2 * var(--bpx));
+							box-shadow:
+								inset 0 calc(-2 * var(--bpx)) 0 #1B5A3F,
+								inset 0 0 0 var(--px) #47AC73;
 							font-size: calc(8 * var(--bpx));
 							justify-self: end;
 						}
-						/* Fixing: a framed track with a group of cream segments marching through it */
-						.fix-loader {
-							--track-face: var(--vc-face, #2F6E4A);
-							display: block;
-							position: relative;
-							width: calc(14 * var(--bpx));
-							height: calc(3 * var(--bpx));
-							margin: 0 auto;
-							overflow: hidden;
-							border: var(--bpx) solid color-mix(in srgb, var(--track-face) 50%, #000000);
-							background: color-mix(in srgb, var(--track-face) 75%, #000000);
+						.fix-button.is-fixing:disabled {
+							padding-bottom: 0;
 						}
-						body.vscode-dark .fix-loader {
-							--track-face: var(--key-face);
+						/* Fixing: three cream pixel dots light up one after another */
+						.fix-dots {
+							display: flex;
+							justify-content: center;
+							gap: calc(2 * var(--bpx));
 						}
-						.fix-run {
-							position: absolute;
-							top: 0;
-							left: 0;
-							width: calc(8 * var(--bpx));
-							height: 100%;
-							background:
-								linear-gradient(#FFFFFF, #FFFFFF) calc(-1 * var(--bpx)) 0 / var(--bpx) 100% no-repeat,
-								linear-gradient(#FFF3DE, #FFF3DE) 0 0 / 100% var(--bpx) no-repeat,
-								#F4D5AC;
-							-webkit-mask: repeating-linear-gradient(90deg, #000000 0 calc(2 * var(--bpx)), transparent calc(2 * var(--bpx)) calc(3 * var(--bpx)));
-							mask: repeating-linear-gradient(90deg, #000000 0 calc(2 * var(--bpx)), transparent calc(2 * var(--bpx)) calc(3 * var(--bpx)));
-							animation: fix-march 900ms steps(22) infinite, fix-glint 900ms infinite;
+						.fix-dots i {
+							width: calc(2 * var(--bpx));
+							height: calc(2 * var(--bpx));
+							background: currentColor;
+							box-shadow: var(--bpx) var(--bpx) 0 #1B5A3F;
+							opacity: 0.35;
+							animation: fix-dot 1.2s steps(1) infinite;
 						}
-						@keyframes fix-march {
-							from {transform: translateX(calc(-8 * var(--bpx)));}
-							to {transform: translateX(calc(14 * var(--bpx)));}
+						.fix-dots i:nth-child(2) {
+							animation-delay: 0.4s;
 						}
-						@keyframes fix-glint {
-							0%, 35% {
-								background-position: calc(-1 * var(--bpx)) 0, 0 0, 0 0;
-								animation-timing-function: steps(9);
-							}
-							65%, 100% {
-								background-position: calc(8 * var(--bpx)) 0, 0 0, 0 0;
-							}
+						.fix-dots i:nth-child(3) {
+							animation-delay: 0.8s;
+						}
+						@keyframes fix-dot {
+							0% {opacity: 1; transform: translateY(calc(-1 * var(--bpx)));}
+							33.333% {opacity: 0.35; transform: none;}
 						}
 						@media (prefers-reduced-motion: reduce) {
-							.fix-run {animation: none;}
+							.fix-dots i {animation: none; opacity: 1;}
 						}
 
 						/* The card of the file being fixed: slow pulsing border */
@@ -684,7 +690,7 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 						}
 						.panel {
 							position: relative;
-							padding: 26px 14px 14px;
+							padding: 28px 16px 16px;
 							border: var(--px) solid var(--vc-outline);
 							background: var(--vc-panel);
 							box-shadow:
@@ -917,6 +923,13 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 						.moon.covered {
 							opacity: 0;
 						}
+						/* Narrow sidebars: half-size moon so it stays beside the sign */
+						@media (max-width: 319px) {
+							.moon {
+								width: calc(var(--w) * var(--px));
+								height: calc(var(--h) * var(--px));
+							}
+						}
 						@media (prefers-reduced-motion: no-preference) {
 							.moon {transition: opacity 150ms ease-out;}
 						}
@@ -1139,7 +1152,7 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 						}
 						body.vscode-dark .panel-title {
 							position: static;
-							margin: 0 -14px 14px;
+							margin: 0 -16px 16px;
 							padding: 4px 8px;
 							border: 0;
 							border-bottom: var(--px) solid #8FD3F4;
@@ -1229,10 +1242,10 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 					<main>
 						<p class="intro">Find security issues and vulnerabilities in your codebase, then review suggested fixes.</p>
 
-						<div class="actions">
+						<div class="actions-wrap"><div class="actions">
 							<span class="run-wrap"><button id="scan-button" class="pixel-button run-button">Run scan</button></span>
 							<span class="run-wrap"><button id="dynamic-scan-button" class="pixel-button run-button">Dynamic Scan</button></span>
-						</div>
+						</div></div>
 
 						<!-- Show scanning progress beneath the Run scan button. -->
 						<div id="scan-loading" hidden>
@@ -1307,14 +1320,12 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 						let fixIsRunning = false;
 						let fixingPath = null;
 
-						function makeFixLoader() {
-							const track = document.createElement('span');
-							track.className = 'fix-loader';
-							track.setAttribute('aria-hidden', 'true');
-							const run = document.createElement('span');
-							run.className = 'fix-run';
-							track.appendChild(run);
-							return track;
+						function makeFixingDots() {
+							const dots = document.createElement('span');
+							dots.className = 'fix-dots';
+							dots.setAttribute('aria-hidden', 'true');
+							dots.append(document.createElement('i'), document.createElement('i'), document.createElement('i'));
+							return dots;
 						}
 
 						function applyBusyState() {
@@ -1332,7 +1343,7 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 								button.disabled = busy;
 								button.classList.toggle('is-fixing', isFixing);
 								if (isFixing) {
-									button.replaceChildren(makeFixLoader());
+									button.replaceChildren(makeFixingDots());
 									button.title = 'Fixing...';
 									button.setAttribute('aria-label', 'Fixing');
 								} else {
@@ -1503,13 +1514,13 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 							sparkleSettle = setTimeout(placeStaticSparkles, 250);
 						}
 
-						// The moon stays put; it hides whenever content or the compact bar would cross it.
+						// The moon stays put; it hides whenever text, buttons, panels or the compact bar would cross it.
 						const moon = nightSky.querySelector('.moon');
 						let moonFrame = 0;
 						function updateMoon() {
 							moonFrame = 0;
 							const m = moon.getBoundingClientRect();
-							const covered = Array.from(document.querySelectorAll('.title-sign, .sign-lantern, .scene, .scene-dock.compact, main > *'))
+							const covered = Array.from(document.querySelectorAll('.scene, .scene-dock.compact, main > *'))
 								.map(el => el.getBoundingClientRect())
 								.some(r => r.width > 0 && r.height > 0 && r.left < m.right && r.right > m.left && r.top < m.bottom && r.bottom > m.top);
 							moon.classList.toggle('covered', covered);
@@ -1576,9 +1587,29 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 
 						// Shrink the sticky scene once the user scrolls past it.
 						const sceneDock = document.getElementById('scene-dock');
-						new IntersectionObserver(([entry]) => {
-							sceneDock.classList.toggle('compact', !entry.isIntersecting && entry.boundingClientRect.top < 0);
-						}).observe(document.getElementById('scene-sentinel'));
+						// The bar appears when the scene's bottom reaches the bar's height, so it only ever covers the scene it replaces.
+						const sceneSentinel = document.getElementById('scene-sentinel');
+						let compactBarHeight = 0;
+						function measureCompactBar() {
+							const wasCompact = sceneDock.classList.contains('compact');
+							mascotScene.style.transition = 'none';
+							sceneDock.classList.add('compact');
+							compactBarHeight = sceneDock.offsetHeight;
+							sceneDock.classList.toggle('compact', wasCompact);
+							void sceneDock.offsetHeight;
+							mascotScene.style.removeProperty('transition');
+							document.documentElement.style.scrollPaddingTop = (compactBarHeight + 8) + 'px';
+						}
+						function updateCompactBar() {
+							sceneDock.classList.toggle('compact', sceneSentinel.getBoundingClientRect().top < compactBarHeight);
+						}
+						measureCompactBar();
+						updateCompactBar();
+						window.addEventListener('scroll', updateCompactBar, { passive: true });
+						window.addEventListener('resize', () => {
+							measureCompactBar();
+							updateCompactBar();
+						});
 
 						function makeBadge(value, color, unit) {
 							const badge = document.createElement('span');
