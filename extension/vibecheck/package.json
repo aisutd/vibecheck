@@ -29,6 +29,10 @@
         "title": "VibeCheck: Scan codebase"
       },
       {
+        "command": "vibecheck.scanFile",
+        "title": "Vibe Check: Scan this file"
+      },
+      {
         "command": "vibecheck.acceptFix",
         "title": "VibeCheck: Accept fix",
         "icon": {
@@ -60,6 +64,19 @@
           "command": "vibecheck.rejectFix",
           "when": "vibecheck.fixDiffActive",
           "group": "navigation@2"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "vibecheck.scanFile",
+          "when": "resourceScheme == file && (resourceExtname =~ /^\\.(py|js|jsx|ts|tsx)$/i || resourceFilename =~ /^\\.env(\\..+)?$/)",
+          "group": "vibecheck@1"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "vibecheck.scanFile",
+          "when": "editorIsOpen"
         }
       ]
     },
