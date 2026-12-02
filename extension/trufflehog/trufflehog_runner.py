@@ -851,7 +851,12 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Don't contact providers to verify secrets (offline; everything is 'unverified').",
     )
-    parser.add_argument("--exclude-paths", metavar="FILE", help="File of regexes for paths to exclude.")
+    parser.add_argument(
+        "--exclude-paths",
+        metavar="FILE",
+        default=Path(__file__).resolve().with_name("exclude-paths.txt"),
+        help="File of regexes for paths to exclude.",
+    )
     parser.add_argument("--include-paths", metavar="FILE", help="File of regexes for paths to include.")
     parser.add_argument("--concurrency", type=_positive_int, metavar="N", help="Number of TruffleHog workers.")
     parser.add_argument(
