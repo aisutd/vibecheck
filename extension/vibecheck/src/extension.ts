@@ -1134,20 +1134,20 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 							--push: 0;
 							--lip: 0;
 						}
-						/* Dynamic Scan unavailable: flat desaturated key, muted text, lock icon */
+						/* Dynamic Scan unavailable: flat, desaturated version of the button's own green, with a lock icon */
 						.run-button.is-unavailable {
-							--vc-face: #C9D3DC;
+							--vc-face: #B9CDBE;
 							box-shadow: none;
-							color: #6B7A89;
+							color: #45574C;
 							text-shadow: none;
 							cursor: not-allowed;
 						}
 						body.vscode-dark .run-button.is-unavailable {
-							--key-face: #3A4A5E;
+							--key-face: #3E5A47;
 							--key-hi: transparent;
 							--push: 0;
 							--lip: 0;
-							color: #9FB0C3;
+							color: #B3D2BE;
 							text-shadow: none;
 						}
 						.lock-icon {
@@ -1160,13 +1160,13 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 							display: none;
 						}
 
-						/* Pixel tooltip above Dynamic Scan, shown on hover or keyboard focus while it is unavailable */
+						/* Pixel tooltip below Dynamic Scan, shown on hover or keyboard focus while it is unavailable */
 						.pixel-tip {
 							--tip-fill: #FFF3DE;
 							--tip-line: #291009;
 							position: absolute;
 							left: 50%;
-							bottom: calc(100% + 5 * var(--bpx));
+							top: calc(100% + 5 * var(--bpx));
 							z-index: 5;
 							display: none;
 							box-sizing: border-box;
@@ -1192,8 +1192,9 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 						.pixel-tip::after {
 							content: '';
 							position: absolute;
-							top: 100%;
+							bottom: 100%;
 							left: 50%;
+							transform: scaleY(-1);
 						}
 						.pixel-tip::before {
 							width: calc(7 * var(--bpx));
