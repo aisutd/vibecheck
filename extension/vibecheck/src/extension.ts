@@ -1,5 +1,6 @@
 // Imports 'vscode' module that contains VS Code extension API and reference it with the alias vscode in your code below
 import * as vscode from 'vscode';
+import { registerPrePush } from './prePush';
 import { execFile } from "child_process";
 import { registerFixDiff, showFix, fixedAwaitingSave } from "./fixDiff";
 
@@ -32,6 +33,7 @@ export function activate(context: vscode.ExtensionContext) {
 
 	// Registering the fix diff provider
 	registerFixDiff(context);
+	registerPrePush(context);
 
 	// Saving a file with an accepted fix marks it fixed in the sidebar (no re-scan).
 	context.subscriptions.push(
@@ -191,15 +193,6 @@ class VibeCheckSidebar implements vscode.WebviewViewProvider {
 
 		webviewView.onDidDispose(() => {listener.dispose();});
 
-		// Wordmark logo for webview
-		const logoUri = webviewView.webview.asWebviewUri(
-			vscode.Uri.joinPath(
-				this.extensionUri,
-				'media',
-				'vibecheck-wordmark.svg'
-			)
-		);
-		
 		const webview = webviewView.webview;
 		const mediaUri = (...parts: string[]) => webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', ...parts)).toString();
 
