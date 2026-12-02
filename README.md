@@ -21,7 +21,7 @@ The first image is used by **Scan**. The second is used by the faster **Dynamic 
 
 ## 3. Install the extension
 
-1. Download the [VibeCheck VSIX](REPLACE_WITH_VSIX_LINK).
+1. Download the [VibeCheck VSIX](https://github.com/aisutd/vibecheck/releases/tag/CHIP_AND_DALE).
 2. Open a regular VS Code window. Press `Cmd+Shift+P` on Mac or `Ctrl+Shift+P` on Windows.
 3. Select **Extensions: Install from VSIX…** and choose the downloaded file.
 4. Run **Developer: Reload Window** from the Command Palette.
