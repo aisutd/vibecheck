@@ -1,27 +1,36 @@
 #!/usr/bin/env python3
 """Run TruffleHog against a local folder and produce a redacted JSON security report.
 
+
 Standard library only (Python 3.9+), so this single file can be copied into
 another codebase as-is. Requires TruffleHog v3 to be installed.
 
+
 From the command line::
+
 
     python trufflehog_runner.py path/to/project -o reports/
 
+
 From Python::
+
 
     from trufflehog_runner import scan_and_report
     report, path = scan_and_report("path/to/project", "reports/")
+
 
 Raw secret values never leave this module: every finding is masked before it is
 stored in a ``Finding`` and nothing TruffleHog reports as ``Raw``, ``RawV2``,
 ``Redacted`` or ``SecretParts`` is written to disk.
 
+
 Exit codes: 0 = no findings at the --fail-on level, 1 = findings, 2 = error,
 3 = TruffleHog not installed.
 """
 
+
 from __future__ import annotations
+
 
 import argparse
 import base64
@@ -40,6 +49,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence
+
 
 __all__ = [
     "EXIT_ERROR",
@@ -66,29 +76,37 @@ __all__ = [
     "write_report",
 ]
 
+
 __version__ = "1.0.0"
 
+
 logger = logging.getLogger("vibecheck.trufflehog")
+
 
 REPORT_SCHEMA_VERSION = "1.0"
 DEFAULT_REPORT_BASENAME = "trufflehog_report"
 DEFAULT_TIMEOUT_SECONDS = 1800
+DEFAULT_EXCLUDE_PATHS_FILE = Path(__file__).resolve().with_name("exclude-paths.txt")
 # Larger values overflow the platform's time_t inside subprocess (~115 days).
 MAX_TIMEOUT_SECONDS = 10_000_000
 TRUFFLEHOG_ENV_VAR = "TRUFFLEHOG_PATH"
 # TruffleHog exits with 183 when --fail is passed and results were found.
 TRUFFLEHOG_FOUND_RESULTS_EXIT_CODE = 183
 
+
 EXIT_OK = 0
 EXIT_FINDINGS = 1
 EXIT_ERROR = 2
 EXIT_NOT_INSTALLED = 3
 
+
 INSTALL_INSTRUCTIONS = """\
 TruffleHog CLI was not found.
 
+
 Install it with one of the following, then make sure `trufflehog` is on your PATH
 (or set the {env} environment variable / pass --trufflehog-bin):
+
 
   macOS (Homebrew):   brew install trufflehog
   Linux / macOS:      curl -sSfL https://raw.githubusercontent.com/trufflesecurity/trufflehog/main/scripts/install.sh | sh -s -- -b /usr/local/bin
@@ -97,8 +115,11 @@ Install it with one of the following, then make sure `trufflehog` is on your PAT
                       extract trufflehog.exe and add its folder to PATH
   Docker:             docker run --rm -v "$PWD:/pwd" trufflesecurity/trufflehog:latest filesystem /pwd
 
+
 Docs: https://github.com/trufflesecurity/trufflehog#floppy_disk-installation
 """.format(env=TRUFFLEHOG_ENV_VAR)
+
+
 
 
 # --------------------------------------------------------------------------- #
@@ -106,16 +127,23 @@ Docs: https://github.com/trufflesecurity/trufflehog#floppy_disk-installation
 # --------------------------------------------------------------------------- #
 
 
+
+
 class TruffleHogError(RuntimeError):
     """Base class for all errors raised by this module."""
+
+
 
 
 class TruffleHogNotFoundError(TruffleHogError):
     """The TruffleHog executable could not be located."""
 
 
+
+
 class TruffleHogScanError(TruffleHogError):
     """TruffleHog ran but failed, timed out, or produced unusable output."""
+
 
     def __init__(self, message: str, *, returncode: int | None = None, stderr: str = "") -> None:
         super().__init__(message)
@@ -123,14 +151,19 @@ class TruffleHogScanError(TruffleHogError):
         self.stderr = stderr
 
 
+
+
 # --------------------------------------------------------------------------- #
 # Data model
 # --------------------------------------------------------------------------- #
 
 
+
+
 @dataclass(frozen=True)
 class Finding:
     """One detected secret, with the secret value already masked."""
+
 
     detector: str
     # Optional[...] rather than "X | None" so typing.get_type_hints() works on 3.9.
@@ -144,6 +177,7 @@ class Finding:
     description: Optional[str] = None
     extra_data: Dict[str, Any] = field(default_factory=dict)
 
+
     @property
     def status(self) -> str:
         if self.verified:
@@ -152,15 +186,19 @@ class Finding:
             return "unknown"
         return "unverified"
 
+
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
         data["status"] = self.status
         return data
 
 
+
+
 @dataclass
 class ScanResult:
     """Everything captured from a single TruffleHog run."""
+
 
     target: str
     findings: List[Finding]
@@ -173,16 +211,22 @@ class ScanResult:
     skipped_lines: int = 0
 
 
+
+
 # --------------------------------------------------------------------------- #
 # Locating TruffleHog
 # --------------------------------------------------------------------------- #
 
 
+
+
 def find_trufflehog(explicit_path: str | os.PathLike[str] | None = None) -> str:
     """Return the path to a usable TruffleHog executable.
 
+
     Resolution order: ``explicit_path``, the ``TRUFFLEHOG_PATH`` environment
     variable, then ``trufflehog`` on ``PATH``.
+
 
     Raises:
         TruffleHogNotFoundError: if no executable can be found.
@@ -193,6 +237,7 @@ def find_trufflehog(explicit_path: str | os.PathLike[str] | None = None) -> str:
     env_path = os.environ.get(TRUFFLEHOG_ENV_VAR)
     if env_path:
         candidates.append((TRUFFLEHOG_ENV_VAR, env_path))
+
 
     for source, candidate in candidates:
         resolved = _resolve_executable(candidate)
@@ -205,11 +250,14 @@ def find_trufflehog(explicit_path: str | os.PathLike[str] | None = None) -> str:
             f"TruffleHog executable from {source} is not usable: {candidate!r}\n\n" + INSTALL_INSTRUCTIONS
         )
 
+
     on_path = shutil.which("trufflehog")
     if on_path:
         logger.debug("Using TruffleHog from PATH: %s", on_path)
         return on_path
     raise TruffleHogNotFoundError(INSTALL_INSTRUCTIONS)
+
+
 
 
 def _resolve_executable(candidate: str) -> str | None:
@@ -224,9 +272,13 @@ def _resolve_executable(candidate: str) -> str | None:
     return found if found and _is_executable(Path(found)) else None
 
 
+
+
 # Extensions subprocess can launch directly on Windows. PATHEXT isn't used
 # because it often includes entries like ".PY" that CreateProcess can't run.
 _WINDOWS_EXECUTABLE_SUFFIXES = {".exe", ".com", ".bat", ".cmd"}
+
+
 
 
 def _is_executable(path: Path) -> bool:
@@ -234,6 +286,8 @@ def _is_executable(path: Path) -> bool:
         # os.access(X_OK) is always true on Windows; go by the extension instead.
         return path.suffix.lower() in _WINDOWS_EXECUTABLE_SUFFIXES
     return os.access(path, os.X_OK)
+
+
 
 
 def get_trufflehog_version(binary: str, timeout: float = 30) -> str | None:
@@ -259,9 +313,13 @@ def get_trufflehog_version(binary: str, timeout: float = 30) -> str | None:
     return text or None
 
 
+
+
 # --------------------------------------------------------------------------- #
 # Running TruffleHog
 # --------------------------------------------------------------------------- #
+
+
 
 
 def build_command(
@@ -270,7 +328,7 @@ def build_command(
     *,
     only_verified: bool = False,
     no_verification: bool = False,
-    exclude_paths_file: str | None = None,
+    exclude_paths_file: str | os.PathLike[str] | None = DEFAULT_EXCLUDE_PATHS_FILE,
     include_paths_file: str | None = None,
     concurrency: int | None = None,
     extra_args: Sequence[str] = (),
@@ -293,19 +351,22 @@ def build_command(
     return cmd
 
 
+
+
 def run_trufflehog(
     target: str | os.PathLike[str],
     *,
     binary: str | None = None,
     only_verified: bool = False,
     no_verification: bool = False,
-    exclude_paths_file: str | os.PathLike[str] | None = None,
+    exclude_paths_file: str | os.PathLike[str] | None = DEFAULT_EXCLUDE_PATHS_FILE,
     include_paths_file: str | os.PathLike[str] | None = None,
     concurrency: int | None = None,
     timeout: float | None = DEFAULT_TIMEOUT_SECONDS,
     extra_args: Sequence[str] = (),
 ) -> ScanResult:
     """Scan ``target`` with ``trufflehog filesystem`` and return parsed results.
+
 
     Raises:
         FileNotFoundError: if ``target`` does not exist.
@@ -320,9 +381,11 @@ def run_trufflehog(
         raise ValueError(f"timeout must be between 0 and {MAX_TIMEOUT_SECONDS:g} seconds, got {timeout!r}")
     timeout = timeout or None  # 0 means no limit
 
+
     for label, p in (("exclude paths", exclude_paths_file), ("include paths", include_paths_file)):
         if p is not None and not Path(p).is_file():
             raise FileNotFoundError(f"{label} file does not exist: {p}")
+
 
     exe = find_trufflehog(binary)
     cmd = build_command(
@@ -337,6 +400,7 @@ def run_trufflehog(
     )
     logger.info("Scanning %s with TruffleHog", target_path)
     logger.debug("Command: %s", cmd)
+
 
     started = time.monotonic()
     try:
@@ -359,9 +423,11 @@ def run_trufflehog(
         raise TruffleHogScanError(f"Failed to start TruffleHog ({exe}): {exc}") from exc
     duration = time.monotonic() - started
 
+
     stats, errors, log_version = _parse_stderr(proc.stderr or "")
     for err in errors:
         logger.warning("TruffleHog reported: %s", err)
+
 
     if proc.returncode not in (0, TRUFFLEHOG_FOUND_RESULTS_EXIT_CODE):
         tail = "\n".join((proc.stderr or "").strip().splitlines()[-20:])
@@ -372,11 +438,13 @@ def run_trufflehog(
             stderr=proc.stderr or "",
         )
 
+
     # For a single-file target, report its name rather than ".".
     base_dir = target_path if target_path.is_dir() else target_path.parent
     findings, skipped = parse_trufflehog_output(proc.stdout or "", base_dir=base_dir)
     version = log_version or get_trufflehog_version(exe)
     logger.info("TruffleHog finished in %.2fs: %d finding(s)", duration, len(findings))
+
 
     return ScanResult(
         target=str(target_path),
@@ -391,6 +459,8 @@ def run_trufflehog(
     )
 
 
+
+
 def _to_text(value: str | bytes | None) -> str:
     if value is None:
         return ""
@@ -399,9 +469,13 @@ def _to_text(value: str | bytes | None) -> str:
     return value
 
 
+
+
 def _redact_command(cmd: Sequence[str]) -> list[str]:
     # The binary path can reveal a home directory; keep only its name.
     return [Path(cmd[0]).name, *cmd[1:]] if cmd else []
+
+
 
 
 def _parse_stderr(stderr: str) -> tuple[dict[str, Any], list[str], str | None]:
@@ -432,9 +506,13 @@ def _parse_stderr(stderr: str) -> tuple[dict[str, Any], list[str], str | None]:
     return stats, errors, version
 
 
+
+
 # --------------------------------------------------------------------------- #
 # Parsing
 # --------------------------------------------------------------------------- #
+
+
 
 
 REDACTED = "[REDACTED]"
@@ -446,8 +524,11 @@ MIN_LEN_FOR_PREFIX = 16
 MIN_SCRUB_LEN = 3
 
 
+
+
 def mask_secret(secret: Optional[str], visible: int = 4) -> str:
     """Mask a secret for display.
+
 
     Secrets shorter than 16 characters are fully masked. Longer ones keep at
     most ``visible`` leading characters plus the length, e.g.
@@ -461,15 +542,19 @@ def mask_secret(secret: Optional[str], visible: int = 4) -> str:
     return f"{secret[:visible]}{'*' * 8} ({len(secret)} chars)"
 
 
+
+
 def parse_trufflehog_output(
     output: str | Iterable[str],
     base_dir: str | os.PathLike[str] | None = None,
 ) -> tuple[list[Finding], int]:
     """Parse TruffleHog ``--json`` (JSON Lines) output.
 
+
     Args:
         output: the raw stdout text, or an iterable of lines.
         base_dir: if given, absolute file paths under it are made relative.
+
 
     Returns:
         ``(findings, skipped_lines)``. Exact duplicates (same detector, file,
@@ -479,6 +564,7 @@ def parse_trufflehog_output(
     """
     lines = output.splitlines() if isinstance(output, str) else output
     base = Path(base_dir).resolve() if base_dir is not None else None
+
 
     findings: list[Finding] = []
     index_by_key: dict[tuple[Any, ...], int] = {}
@@ -498,6 +584,7 @@ def parse_trufflehog_output(
             logger.debug("Skipping non-finding JSON on line %d", lineno)
             continue
 
+
         finding = _record_to_finding(record, base)
         # RawV2 holds the full credential (e.g. AWS "id:secret") where Raw may
         # only hold the public half, so two different secrets can share a Raw.
@@ -510,9 +597,12 @@ def parse_trufflehog_output(
         elif finding.verified and not findings[existing].verified:
             findings[existing] = finding
 
+
     if skipped:
         logger.warning("Skipped %d unparseable line(s) of TruffleHog output", skipped)
     return findings, skipped
+
+
 
 
 def _record_to_finding(record: dict[str, Any], base: Optional[Path]) -> Finding:
@@ -520,11 +610,14 @@ def _record_to_finding(record: dict[str, Any], base: Optional[Path]) -> Finding:
     if file_path and base is not None:
         file_path = _relativize(file_path, base)
 
+
     secret = str(record.get("Raw") or record.get("RawV2") or "")
     secret_values = _collect_secret_values(record)
 
+
     detector_type = record.get("DetectorType")
     verification_error = record.get("VerificationError") or None
+
 
     return Finding(
         detector=str(record.get("DetectorName") or detector_type or "unknown"),
@@ -538,6 +631,8 @@ def _record_to_finding(record: dict[str, Any], base: Optional[Path]) -> Finding:
         description=record.get("DetectorDescription") or None,
         extra_data=_scrub_extra_data(record.get("ExtraData"), secret_values),
     )
+
+
 
 
 def _extract_location(source_metadata: Any) -> tuple[Optional[str], Optional[int]]:
@@ -563,6 +658,8 @@ def _extract_location(source_metadata: Any) -> tuple[Optional[str], Optional[int
     return None, None
 
 
+
+
 def _relativize(file_path: str, base: Path) -> str:
     path = Path(file_path)
     if path.is_absolute():
@@ -573,9 +670,13 @@ def _relativize(file_path: str, base: Path) -> str:
     return path.as_posix()
 
 
+
+
 _NON_SECRET_PARTS = frozenset(
     {"host", "hostname", "port", "user", "username", "database", "db", "region", "endpoint", "domain", "url"}
 )
+
+
 
 
 def _secret_variants(secret: str) -> set[str]:
@@ -605,6 +706,8 @@ def _secret_variants(secret: str) -> set[str]:
     return variants
 
 
+
+
 def _collect_secret_values(record: dict[str, Any]) -> list[str]:
     values = [record.get("Raw"), record.get("RawV2"), record.get("Redacted")]
     parts = record.get("SecretParts")
@@ -620,6 +723,8 @@ def _collect_secret_values(record: dict[str, Any]) -> list[str]:
     return sorted((v for v in cleaned if len(v) >= MIN_SCRUB_LEN), key=len, reverse=True)
 
 
+
+
 def _scrub(text: str, secrets: Sequence[str]) -> str:
     # A fixed placeholder: masking with a prefix here could reveal part of the
     # secret half of a credential (e.g. an AWS secret key).
@@ -629,9 +734,12 @@ def _scrub(text: str, secrets: Sequence[str]) -> str:
     return text
 
 
+
+
 def _scrub_extra_data(extra: Any, secrets: Sequence[str]) -> dict[str, Any]:
     if not isinstance(extra, dict):
         return {}
+
 
     def scrub_value(value: Any) -> Any:
         if isinstance(value, str):
@@ -642,12 +750,17 @@ def _scrub_extra_data(extra: Any, secrets: Sequence[str]) -> dict[str, Any]:
             return [scrub_value(v) for v in value]
         return value
 
+
     return scrub_value(extra)
+
+
 
 
 # --------------------------------------------------------------------------- #
 # Reporting
 # --------------------------------------------------------------------------- #
+
+
 
 
 def build_report(result: ScanResult) -> dict[str, Any]:
@@ -663,6 +776,7 @@ def build_report(result: ScanResult) -> dict[str, Any]:
         by_file[f.file] = by_file.get(f.file, 0) + 1
     verified = sum(1 for f in findings if f.verified)
     unknown = sum(1 for f in findings if f.status == "unknown")
+
 
     return {
         "schema_version": REPORT_SCHEMA_VERSION,
@@ -699,6 +813,8 @@ def build_report(result: ScanResult) -> dict[str, Any]:
     }
 
 
+
+
 def _risk_level(verified: int, total: int) -> str:
     if verified:
         return "critical"
@@ -707,8 +823,11 @@ def _risk_level(verified: int, total: int) -> str:
     return "none"
 
 
+
+
 def resolve_output_path(output: str | os.PathLike[str]) -> Path:
     """Return the report file path.
+
 
     ``output`` may be a directory (the report is written inside it as
     ``trufflehog_report.json``) or a file path ending in ``.json``.
@@ -717,6 +836,8 @@ def resolve_output_path(output: str | os.PathLike[str]) -> Path:
     if out.suffix.lower() == ".json":
         return out
     return out / f"{DEFAULT_REPORT_BASENAME}.json"
+
+
 
 
 def write_report(report: dict[str, Any], output: str | os.PathLike[str]) -> Path:
@@ -728,8 +849,11 @@ def write_report(report: dict[str, Any], output: str | os.PathLike[str]) -> Path
     return path
 
 
+
+
 def check_output_path(path: Path) -> None:
     """Fail early if the report path can't be written (creates missing parent dirs).
+
 
     Raises:
         OSError: e.g. ``IsADirectoryError``, ``NotADirectoryError``, ``PermissionError``.
@@ -745,8 +869,11 @@ def check_output_path(path: Path) -> None:
     os.unlink(probe)
 
 
+
+
 def _create_exclusive(directory: Path, prefix: str, suffix: str) -> tuple[int, str]:
     """Create a new, uniquely named file and return ``(fd, path)``.
+
 
     Used instead of ``tempfile.mkstemp``, which on Windows retries ~2**31 times
     (spinning at full CPU) when the directory isn't writable.
@@ -759,6 +886,8 @@ def _create_exclusive(directory: Path, prefix: str, suffix: str) -> tuple[int, s
         except FileExistsError:
             continue
     raise FileExistsError(f"Could not create a temporary file in {directory}")
+
+
 
 
 def _atomic_write(path: Path, content: str) -> None:
@@ -777,9 +906,13 @@ def _atomic_write(path: Path, content: str) -> None:
         raise
 
 
+
+
 # --------------------------------------------------------------------------- #
 # High-level API
 # --------------------------------------------------------------------------- #
+
+
 
 
 def scan_and_report(
@@ -788,6 +921,7 @@ def scan_and_report(
     **scan_kwargs: Any,
 ) -> tuple[dict[str, Any], Path]:
     """Scan ``target`` and write the JSON report to ``output``. Returns ``(report, path)``.
+
 
     ``scan_kwargs`` are passed through to :func:`run_trufflehog`.
     """
@@ -802,9 +936,13 @@ def scan_and_report(
     return report, path
 
 
+
+
 # --------------------------------------------------------------------------- #
 # CLI
 # --------------------------------------------------------------------------- #
+
+
 
 
 def _timeout_arg(value: str) -> float:
@@ -817,6 +955,8 @@ def _timeout_arg(value: str) -> float:
     return seconds
 
 
+
+
 def _positive_int(value: str) -> int:
     try:
         number = int(value)
@@ -825,6 +965,8 @@ def _positive_int(value: str) -> int:
     if number < 1:
         raise argparse.ArgumentTypeError("must be >= 1")
     return number
+
+
 
 
 def _build_arg_parser() -> argparse.ArgumentParser:
@@ -854,7 +996,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--exclude-paths",
         metavar="FILE",
-        default=Path(__file__).resolve().with_name("exclude-paths.txt"),
+        default=DEFAULT_EXCLUDE_PATHS_FILE,
         help="File of regexes for paths to exclude.",
     )
     parser.add_argument("--include-paths", metavar="FILE", help="File of regexes for paths to include.")
@@ -886,6 +1028,8 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     return parser
 
 
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI entry point. Returns a process exit code."""
     args = _build_arg_parser().parse_args(argv)
@@ -898,6 +1042,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             pass
     level = logging.DEBUG if args.verbose else logging.ERROR if args.quiet else logging.INFO
     logging.basicConfig(level=level, format="%(asctime)s %(levelname)-8s %(message)s", stream=sys.stderr)
+
 
     try:
         report, path = scan_and_report(
@@ -924,6 +1069,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         logger.exception("Unexpected error")
         return EXIT_ERROR
 
+
     s = report["summary"]
     if not args.quiet:
         print(
@@ -940,11 +1086,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.fail_on_scan_errors:
             return EXIT_ERROR
 
+
     if args.fail_on == "any" and s["total_findings"]:
         return EXIT_FINDINGS
     if args.fail_on == "verified" and s["verified"]:
         return EXIT_FINDINGS
     return EXIT_OK
+
+
 
 
 if __name__ == "__main__":

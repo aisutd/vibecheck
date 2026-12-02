@@ -1,2 +1,2 @@
-(^|[/\\])(node_modules|\.venv|venv|\.git|dist|build|pycache|__pycache__|vibecheck-reports)([/\\]|$)
+(^|[/\\])(node_modules|\.venv|venv|\.git|dist|build|pycache|__pycache__|\.vibecheck|vibecheck-reports)([/\\]|$)
 (^|[/\\])(findings\.json|trufflehog_report\.json)$
